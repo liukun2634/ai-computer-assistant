@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="跟着编程 Agent，从查询内存开始开发自己的 AI 电脑助手，在实际代码里理解工具调用与 Agent 优化。">
+  <title>从零开发 AI 电脑助手</title>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到正文</a>
+  <header class="site-header">
+    <a class="site-brand" href="index.html"><img class="brand-icon" src="assets/icons/monitor.svg" width="26" height="26" alt=""><span>从零开发 AI 电脑助手</span></a>
+    <a class="repo-link" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上为项目 Star（新标签页）"><img class="icon" src="assets/icons/star.svg" width="18" height="18" alt=""><span>Star on GitHub</span></a>
+  </header>
+  <div class="docs-layout article-layout">
+    <details class="sidebar" open data-responsive-nav>
+      <summary>文章目录 <img class="icon" src="assets/icons/chevron-down.svg" width="18" height="18" alt=""></summary>
+      <nav class="sidebar-content" aria-label="文章目录">
+        <p class="nav-heading">文档</p>
+        <a href="index.html" aria-current="page">综述</a>
+        <p class="nav-heading">动手开发</p><a href="01-computer-status.html"><span class="nav-number">01</span> 先让助手查一次内存</a>
+        <p class="nav-heading">接下来探索</p><span class="nav-planned">增加新工具 <small>待更新</small></span><span class="nav-planned">Agent 优化 <small>待更新</small></span><span class="nav-planned">评测与日常使用 <small>待更新</small></span>
+        <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
+      </nav>
+    </details>
+    <details class="page-toc" open data-responsive-toc>
+      <summary>本页内容</summary>
+      <nav aria-label="本页标题目录"><a href="#learning-path">阅读与实践</a><a href="#first-app">第一章的桌面助手</a><a href="#planned">后续方向</a></nav>
+    </details>
+    <main class="docs-main article-main overview" id="main-content">
+      <nav class="breadcrumbs" aria-label="面包屑"><span>文档</span><span aria-hidden="true">/</span><span>综述</span></nav>
+      <p class="eyebrow">从一个只读工具开始</p>
+      <h1>从零开发 AI 电脑助手</h1>
+      <p class="lead">先查一次内存，再一点点增加新本领。跟着编程 Agent 把应用做出来，也沿着实际代码，看懂模型怎样调用工具、处理结果和完成任务。</p>
+      <div class="page-actions"><a class="button primary" href="01-computer-status.html"><img class="icon" src="assets/icons/book-open.svg" width="18" height="18" alt="">阅读第一章</a><a class="button" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer"><img class="icon" src="assets/icons/arrow-up-right.svg" width="18" height="18" alt="">浏览 GitHub 源码</a></div>
+      <section class="home-section" aria-labelledby="learning-path">
+        <div class="section-heading"><h2 id="learning-path">阅读与实践</h2></div>
+        <div class="resource-grid">
+          <a class="resource-link" href="01-computer-status.html"><img class="icon" src="assets/icons/book-open.svg" width="22" height="22" alt=""><h3>01 · 先让助手查一次内存</h3><p>从选型、实现到验证，完成第一条真实工具调用链。</p><span class="text-link">开始阅读 →</span></a>
+          <a class="resource-link" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer"><img class="icon" src="assets/icons/arrow-up-right.svg" width="22" height="22" alt=""><h3>对照项目源码</h3><p>在 GitHub 查看应用代码、测试与运行说明。</p><span class="text-link">浏览源码 →</span></a>
+          <a class="resource-link" href="#planned"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>继续扩展与优化</h3><p>文件查找、工具权限、上下文与 Agent 评测。</p><span class="text-link">查看后续方向 →</span></a>
+        </div>
+      </section>
+      <section class="home-section" aria-labelledby="first-app">
+        <div class="section-heading"><h2 id="first-app">第一章的桌面助手</h2><span class="status-badge">只读工具</span></div>
+        <p>输入问题，查看调用过程，对照真实指标。也可以先跳过原理，把窗口跑起来，再回来细读代码。</p>
+        <figure class="app-preview"><a href="assets/01-desktop.png"><img src="assets/01-desktop.png" width="1629" height="1146" alt="电脑助手实际测试窗口：问题、工具调用过程和真实 CPU 与内存采样" loading="lazy"></a><figcaption>真实应用测试截图。系统指标来自本机采样，回复来自模拟模型服务；外部真实模型需要自行配置验证。</figcaption></figure>
+      </section>
+      <section class="home-section" aria-labelledby="planned">
+        <div class="section-heading"><h2 id="planned">后续方向</h2><span class="status-badge planned">待更新</span></div>
+        <p>从文件查找等具体任务出发，逐步增加工具，再讨论权限、上下文管理、任务规划、失败恢复与 Agent 评测。</p>
+        <p>每章会交代自己的起点和验证目标，可以单独阅读，也能沿着同一个项目继续。这里列出的是后续方向，不是已经完成的功能。</p>
+      </section>
+      <footer class="site-footer"><span>每章可以独立阅读，也可以沿着同一个项目继续实践。</span><a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">在 GitHub 查看项目</a></footer>
+    </main>
+  </div>
+</body>
+</html>

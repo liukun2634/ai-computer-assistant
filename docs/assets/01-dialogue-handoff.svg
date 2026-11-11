@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1080" viewBox="0 0 960 1080" role="img" aria-labelledby="title description">
+  <title id="title">工具读到了，模型就知道了吗？</title>
+  <desc id="description">学习者追问执行工具后为什么还要请求模型，AI 解释结果仍在程序中，学习者要求检查消息并做反向实验。 模拟对话，非会话逐字记录。</desc>
+  <defs>
+    <g id="learner" stroke="#344b50" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="0" cy="132" rx="83" ry="13" fill="#dce6e5" stroke="none"/>
+      <path d="M-58 116 Q-59 44-32 31 L33 31 Q64 48 59 116Z" fill="#dc796d"/>
+      <path d="M-35 42 L-30 115 M35 42 L30 115" fill="none" stroke="#f9ddd4" stroke-width="10"/>
+      <path d="M-39 76 Q0 65 39 76 L42 121 L-42 121Z" fill="#a9d8cb"/>
+      <rect x="-18" y="87" width="36" height="23" rx="5" fill="#d2eee2"/>
+      <path d="M-52 62 Q-76 77-66 96 Q-55 103-45 89 M52 62 Q78 77 66 96 Q55 103 45 89" fill="#ffdfc8"/>
+      <circle cx="-57" cy="-18" r="13" fill="#ffdfc8"/><circle cx="57" cy="-18" r="13" fill="#ffdfc8"/>
+      <path d="M-58-34 Q-62-82 0-84 Q61-84 59-33 L56 0 Q48 41 0 43 Q-47 41-56 0Z" fill="#ffdfc8"/>
+      <path d="M-59-28 Q-71-75-32-82 Q-10-109 13-84 Q62-85 62-34 Q35-37 20-59 Q-4-34-28-43 Q-42-26-59-28Z" fill="#344b50"/>
+      <ellipse cx="-36" cy="5" rx="13" ry="8" fill="#efb1a3" stroke="none"/><ellipse cx="36" cy="5" rx="13" ry="8" fill="#efb1a3" stroke="none"/>
+      <path d="M-25-10 L-25-3 M25-10 L25-3" stroke-width="7"/>
+      <path d="M-12 15 Q0 28 13 14" fill="none"/>
+      <path d="M-28 122 L-30 133 M28 122 L30 133" stroke-width="13"/>
+    </g>
+    <g id="agent" stroke="#344b50" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="0" cy="132" rx="83" ry="13" fill="#dce6e5" stroke="none"/>
+      <path d="M-36 33 Q-57 60-47 107 Q0 130 47 107 Q56 61 36 33Z" fill="#acdacf"/>
+      <path d="M-25 119 L-28 131 M25 119 L28 131" stroke-width="13"/>
+      <path d="M-48 61 Q-73 63-74 83 M47 60 Q71 48 72 26" fill="none" stroke="#344b50" stroke-width="13"/>
+      <circle cx="-74" cy="88" r="12" fill="#acdacf"/><circle cx="72" cy="19" r="12" fill="#acdacf"/>
+      <path d="M0-73 L0-94"/><circle cx="0" cy="-103" r="12" fill="#e6b663"/>
+      <rect x="-76" y="-29" width="23" height="34" rx="9" fill="#74b6a8"/><rect x="53" y="-29" width="23" height="34" rx="9" fill="#74b6a8"/>
+      <rect x="-61" y="-73" width="122" height="109" rx="33" fill="#acdacf"/>
+      <rect x="-47" y="-54" width="94" height="67" rx="22" fill="#f5fcf7" stroke="none"/>
+      <path d="M-24-26 Q-18-36-12-26 M12-26 Q18-36 24-26" fill="none" stroke-width="5"/>
+      <path d="M-11-7 Q0 4 11-7" fill="none"/>
+      <ellipse cx="-33" cy="-9" rx="8" ry="5" fill="#efb1a3" stroke="none"/><ellipse cx="33" cy="-9" rx="8" ry="5" fill="#efb1a3" stroke="none"/>
+      <rect x="-22" y="61" width="44" height="27" rx="8" fill="#f5fcf7"/>
+      <path d="M-10 75 L-3 75 M6 75 L13 75" stroke="#08776b"/>
+    </g>
+  </defs>
+  <rect width="960" height="1080" fill="#fff"/>
+  <g stroke="#cfdedc" stroke-width="3">
+    <rect x="12" y="12" width="936" height="336" rx="8" fill="#f0f7fa"/>
+    <rect x="12" y="372" width="936" height="336" rx="8" fill="#f1f8f3"/>
+    <rect x="12" y="732" width="936" height="336" rx="8" fill="#fff4f1"/>
+  </g>
+  <g font-family="Microsoft YaHei, PingFang SC, sans-serif" fill="#344b50">
+    <g font-size="24" font-weight="700">
+      <text x="38" y="52">我 / 卡在这一步</text>
+      <text x="38" y="412">AI / 区分两件事</text>
+      <text x="38" y="772">我 / 让代码证明</text>
+    </g>
+    <use href="#learner" transform="translate(135 178)"/>
+    <use href="#agent" transform="translate(817 541)"/>
+    <use href="#learner" transform="translate(135 898)"/>
+    <g fill="#fff" stroke="#344b50" stroke-width="3.5" stroke-linejoin="round">
+      <path d="M265 87 H889 Q917 87 917 115 V280 Q917 308 889 308 H265 Q237 308 237 280 V185 L201 162 L237 158 V115 Q237 87 265 87Z"/>
+      <path d="M70 447 H664 Q692 447 692 475 V518 L734 525 L692 550 V640 Q692 668 664 668 H70 Q42 668 42 640 V475 Q42 447 70 447Z"/>
+      <path d="M265 807 H889 Q917 807 917 835 V1000 Q917 1028 889 1028 H265 Q237 1028 237 1000 V905 L201 882 L237 878 V835 Q237 807 265 807Z"/>
+    </g>
+    <g font-size="42">
+      <text x="268" y="144">工具已经执行了，</text>
+      <text x="268" y="205">为什么还得</text>
+      <text x="268" y="266" fill="#08776b">再请求一次模型？</text>
+      <text x="73" y="504">数字还在程序里。</text>
+      <text x="73" y="565">模型看到的消息里，</text>
+      <text x="73" y="626">得有工具结果。</text>
+      <text x="268" y="864">给我看第二次请求。</text>
+      <text x="268" y="925">再删掉回传试一遍，</text>
+      <text x="268" y="986" fill="#a2483d">别只告诉我能运行。</text>
+    </g>
+  </g>
+</svg>

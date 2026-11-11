@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="跟着一段可复现的 AI 开发对话，从需求、选型到代码追问与实验，做出查询内存的电脑助手，理解工具执行、结果回传和循环预算。">
+  <title>第一章：先让助手查一次内存 · 从零开发 AI 电脑助手</title>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到正文</a>
+  <header class="site-header">
+    <a class="site-brand" href="index.html"><img class="brand-icon" src="assets/icons/monitor.svg" width="26" height="26" alt=""><span>从零开发 AI 电脑助手</span></a>
+    <a class="repo-link" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上为项目 Star（新标签页）"><img class="icon" src="assets/icons/star.svg" width="18" height="18" alt=""><span>Star on GitHub</span></a>
+  </header>
+  <div class="docs-layout article-layout">
+    <details class="sidebar" open data-responsive-nav>
+      <summary>文章目录 <img class="icon" src="assets/icons/chevron-down.svg" width="18" height="18" alt=""></summary>
+      <nav class="sidebar-content" aria-label="文章目录">
+        <p class="nav-heading">文档</p>
+        <a href="index.html">综述</a>
+        <p class="nav-heading">动手开发</p><a href="01-computer-status.html" aria-current="page"><span class="nav-number">01</span> 先让助手查一次内存</a>
+        <p class="nav-heading">接下来探索</p><span class="nav-planned">增加新工具 <small>待更新</small></span><span class="nav-planned">Agent 优化 <small>待更新</small></span><span class="nav-planned">评测与日常使用 <small>待更新</small></span>
+        <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
+      </nav>
+    </details>
+    <details class="page-toc" open data-responsive-toc>
+      <summary>本页内容</summary>
+      <nav aria-label="本页标题目录">
+        <a href="#start">一、把大愿望问成小目标</a>
+        <a href="#partner">二、找搭档，约好怎么推进</a>
+        <a href="#choices">三、方案先别定，追问代价</a>
+        <a href="#build">四、先让数字有真实出处</a>
+        <a href="#run">五、工具怎样交给模型</a>
+        <a href="#understand">六、执行了，结果回去了吗</a>
+        <a href="#verify">七、它会不会一直查下去</a>
+        <a href="#next">八、最后，看看做出的界面</a>
+      </nav>
+    </details>
+    <main class="docs-main article-main" id="main-content">
+      <nav class="breadcrumbs" aria-label="面包屑"><a href="index.html">文档</a><span aria-hidden="true">/</span><span>第一章</span></nav>
+      <article>
+        <p class="eyebrow">从零开发 AI 电脑助手 · 01</p>
+        <h1>第一章：先让助手查一次内存</h1>
+        <div class="intro">
+          <p>每天让 AI 帮忙写代码，时间久了，我开始想：能不能也让它带着我，做一个属于自己的 AI 电脑助手？不用一上来就替我处理所有工作，先回答一个小问题就好：<strong>“我的电脑还有多少空闲内存？”</strong></p>
+          <p>这套内容，每个人都可以跟着动手。你不需要先学完一整套 Agent 课程，也不必先认识文中所有术语。我们从需求开始，让 AI 帮忙比较方案、搭项目、写代码，再一步步把程序跑起来。遇到环境报错，也可以把去掉敏感信息后的报错交给它，一起解决。</p>
+          <p>当然，我不只想得到一份“能运行，但看不懂”的代码。写到关键地方，我们也停下来问问：它为什么这样做？模型又是怎么知道我电脑的内存的？<strong>我也是跟着学习的人，不是站在终点给大家报答案。</strong></p>
+          <p>所以这一章不只展示“我给了一段提示词，AI 就把软件写好了”。我们把中间几步也留下来：它给了什么建议，我哪里没听懂，下一句为什么这样问，最后又检查了哪段代码。只想先实现功能，可以先照着对话推进；遇到代码讲解不懂，也可以跳过后再回来。</p>
+          <p class="reading-note">下面的开发对话是基于本项目代码重建的模拟推演，不是某次会话的逐字记录。对话负责展示怎样提问和迭代；代码、实验结果与最终界面会分别交代依据。</p>
+        </div>
+
+        <section id="start">
+          <h2>一、把一个大愿望，问成一个小目标</h2>
+          <p>先别急着复制一大段“资深架构师”提示词。如果是我，第一句很可能就这么朴素：“我想做个 AI 电脑助手，帮我管理电脑。怎么开始？”</p>
+          <p>这句话可以打开话题，却还不能直接交付开发。因为“管理”可能是查看状态，也可能是删除文件。AI 如果热心地把两件事都做了，我们反而得先踩刹车。</p>
+          <figure data-dialogue="scope">
+            <img src="assets/01-dialogue-scope.png" width="960" height="1080" alt="模拟对话：我想开发电脑助手，AI 询问第一步具体做什么，我将目标收敛为只查询真实内存、不清理电脑" fetchpriority="high">
+            <figcaption>关键对话一：不急着扩充功能，先把“帮我管理电脑”缩成一个能核对的小目标。</figcaption>
+          </figure>
+          <blockquote><p><strong>AI：</strong>你最想先完成哪件事？查看资源、查找文件，还是执行清理？你希望它自动操作，还是先给建议？</p><p><strong>我：</strong>先别动文件，也别替我关应用。第一步只查总内存和空闲内存，数字必须来自这台电脑。我还想知道，你写的程序到底是怎么拿到数字的。</p></blockquote>
+          <p>这一句补充做了三件事：把任务缩小，划出不能做的事，再给出判断答案对错的依据。接下来我会把它收成一个可以保留的需求，而不是让对话越聊越散：</p>
+          <div class="prompt"><p class="prompt-label">这一轮留下的需求</p><pre><code>先做一个有界面的 AI 电脑助手，只完成一次内存查询。
+用户用自然语言提问，程序读取真实的总内存和空闲内存，再由模型组织回答。
+界面保留原始指标，便于核对。不删除文件、不清理、不关闭应用。
+先讨论方案和理由，等我确认后再写代码。不要自己扩充功能。</code></pre></div>
+          <p>为什么选内存？因为答案有出处，可以对照系统接口检查。模型说得再像那么回事，也不能凭语气过关。最终实现还带有短窗口 CPU 采样，不过这一章只抓住内存这条主线。</p>
+          <p>第一版不删文件、不清缓存、不关闭应用。问“怎么还不顺便清理一下”，答案很简单：<strong>读一个数字和改动你的电脑，是两种不同的责任。</strong>先把读取、解释和核对做好，再讨论操作权限。</p>
+          <p>这一章可以单独跟做。起点是一台能安装开发环境的电脑和一个能交流的 AI 工具；终点是一个桌面窗口、一项只读工具，以及一条可以接入兼容模型的调用链。后续章节会逐步增加能力，不要求你现在就把未来的架构搭完。</p>
+        </section>
+
+        <section id="partner">
+          <h2>二、找一个搭档，也约好每轮怎么推进</h2>
+          <p>我用的是 <strong>GitHub Copilot 的 Agent 模式，配合偏向代码任务的模型</strong>。它不只回答问题，还能在获得授权后读取项目、修改文件、执行检查。这样，我提完需求，就可以和它一起看实际结果。</p>
+          <p>你不必和我选同一个工具。Claude Code、Codex、Cursor，或者你熟悉的国产编程 Agent，都可以尝试。先用自己能够正常使用的工具，比纠结谁排第一更重要。</p>
+          <p>甚至也可以尝试用 DeepSeek、豆包、千问来开发。如果你使用的是只能聊天的网页或 App，就请它分步骤给出代码和命令，由你在本机创建文件、运行，再把报错反馈给它。若产品提供了编程或文件操作能力，再按实际权限使用。<strong>能帮你写代码，不等于已经能替你操作本地项目。</strong></p>
+          <p>还有一个容易混淆的地方：我们在同时接触两个“助手”。眼前的 Copilot 是<strong>开发搭档</strong>；最后做出来的程序是<strong>电脑助手</strong>。前者的订阅，不自动变成后者可以使用的 API 额度。电脑助手接哪个模型、怎样付费、哪些数据会发出去，后面要单独配置和确认。</p>
+          <div class="prompt">
+            <p class="prompt-label">先把协作方式说清楚</p>
+            <pre><code>我想跟着你，从零开发一个属于自己的 AI 电脑助手。
+你既是开发搭档，也请帮我理解关键代码。我不熟悉的术语，第一次出现时请解释。
+
+每一轮只推进一个能运行、能检查的小目标。
+先讨论选择及原因，等我确认，再创建项目或安装依赖。
+遇到必须由我操作的步骤，请说明在哪个目录、做什么、预期看到什么。
+不要假装已经执行你无法执行的操作；报错时先定位原因，不连续猜命令。
+涉及凭据、费用、向外部服务发送数据或修改本机内容，先说明边界。</code></pre>
+          </div>
+          <p>这段约定还有一个用途：当 AI 一次丢来几十个文件时，我可以把话题拉回来：“先停一下，我们这一轮要证明什么？对应哪几个文件？”不是代码越多，进度就越大。</p>
+          <p>下面每一轮，我都会留住四样东西：<strong>我原本想做什么，AI 给了什么建议，我据此追问了什么，最后靠什么判断可以继续。</strong>不需要每次都写成长报告，但别把这些判断埋在几百条聊天消息里。</p>
+        </section>
+
+        <section id="choices">
+          <h2>三、AI 给了技术栈，我先追问代价</h2>
+          <p>轮到选技术了。是先搜一套“最佳技术栈”，再让 Agent 照着填空吗？我更想把这个问题也交给它讨论。因为<strong>为什么选，往往比最后选了什么更值得学。</strong></p>
+          <p>这一轮先不指定语言、桌面框架和 Agent 框架。我们只讲清楚目标和自己的条件，让它摆出几个可比较的方案。</p>
+          <div class="prompt">
+            <p class="prompt-label">第一轮：只讨论方案，先别写代码</p>
+            <pre><code>基于刚才的目标，先问清我的操作系统、编程经验和安装体积要求。
+给出两到三个可行方案，解释界面、本机读取和模型访问怎样连接。
+比较学习成本、调试难度与扩展成本，不只列技术名词。
+也比较“模型 SDK 加小型工具循环”和“直接使用 Agent 框架”。
+请推荐一种并说明代价。先不建文件、不安装、不采集，等我选。</code></pre>
+          </div>
+          <p>回答里出现“Electron”“Tauri”“SDK”这类词，不用装作已经听懂。继续问：“如果我选另一条路，会在哪一步多做什么？”能落到本项目的区别，才有助于做决定。</p>
+          <blockquote><p><strong>AI：</strong>如果你愿意沿着 TypeScript 学，Electron 可以把界面与 Node.js 系统能力接起来。Tauri 也是候选，但涉及不同的运行环境与工具链。普通网页本身则不能通过一个浏览器 API 任意读取整台电脑的实时空闲内存，通常还需要本机服务。</p><p><strong>我：</strong>先按 Windows 练习，不把安装体积作为第一优先级。我更想看清一次请求。那 Electron 具体贵在哪里？只有一个工具，为什么还需要完整 Agent 框架？</p><p><strong>AI：</strong>Electron 带来较大的运行时；换来的是这次大部分应用逻辑可以沿一门语言阅读。框架能省掉部分编排工作，但也会增加第一章要理解的抽象。这里只有一个只读工具，可以先用 SDK 和小循环。</p></blockquote>
+          <p>注意这次追问不是“你确定吗”。我补上了优先级：先理解链路，暂时接受体积代价。没有这个条件，AI 推荐什么都像对，也都可能不适合我。接着才确认：“好，这次选 TypeScript 和 Electron。界面先不用 React；先把小循环做清楚，以后再比较框架。”</p>
+          <p>为了让后面的代码有一个明确参照，本章采用下面这套组合。这里是<strong>选型后的整理</strong>，不是声称所有 Agent 都会给出相同答案。</p>
+          <div class="table-scroll"><table>
+            <thead><tr><th>选什么</th><th>这次为什么选它</th><th>也接受什么代价</th></tr></thead>
+            <tbody>
+              <tr><td>TypeScript + Electron</td><td>窗口、模型调用和系统工具主要用一门语言，便于沿一条请求读代码。</td><td>Electron 的运行时和安装体积不小，这里先以理解和调试方便为重。</td></tr>
+              <tr><td>原生 HTML/CSS 界面</td><td>当前只有输入、回复和指标，不急着引入组件框架。</td><td>以后交互复杂了，需要重新评估界面组织方式。</td></tr>
+              <tr><td>OpenAI JavaScript SDK</td><td>把接口通信交给 SDK，使用 Chat Completions 的工具调用协议。</td><td>所选服务必须支持这一协议；换模型并不保证兼容。</td></tr>
+              <tr><td>自己写小型工具循环</td><td>第一版只有一个工具，能直接看到请求、执行、回传和停止。</td><td>调用预算、取消、异常等控制逻辑，需要自己写并测试。</td></tr>
+              <tr><td>Node.js 内置 os 模块</td><td>直接读取总内存和空闲内存，不额外引入系统采集包。</td><td>它提供的是特定系统接口的统计口径，不是完整诊断报告。</td></tr>
+            </tbody>
+          </table></div>
+          <p>Tauri 等路线值得比较，完整 Agent 框架也有价值。这里不展开“谁更先进”的比赛：我们先让一条最小链路完整地出现在代码里。等后面工具和任务复杂了，再看框架究竟替我们省掉哪些事。</p>
+        </section>
+
+        <section id="build">
+          <h2>四、别一次生成全部，先让数字有真实出处</h2>
+          <p>方案选定，我也想直接说：“开工吧，全部做完！”不过这样很容易遇到一个尴尬场面：窗口有了，数字有了，一出错却不知道从哪找。</p>
+          <p>所以先分出第一小步：<strong>不接模型，只证明程序能读到内存。</strong>这不是绕远路。后面如果模型回答错了，我们至少知道要不要先怀疑采集工具。</p>
+          <p>如果你跟着自己生成项目，先建一个空文件夹，用开发工具打开，再发下面这段需求；不要把已有工作项目当作练习目录。你也可以先阅读本章，再运行随项目提供的对照源码。</p>
+          <div class="prompt">
+            <p class="prompt-label">第二轮：只完成只读工具这一小步</p>
+            <pre><code>我确认 TypeScript + Electron，原生 HTML/CSS，小型工具循环的路线。
+    先检查环境，使用兼容的稳定依赖并保留锁文件，不覆盖无关文件。
+
+    这一轮先完成只读内存采集和最小窗口，先不连接模型。
+    工具返回总内存、空闲内存和采样时间；说明单位，不返回猜测值。
+    用明确的方法经过 Preload 调用后台，保持隔离和沙箱，不开放任意命令。
+    窗口提供“状态采集”，显示原始指标和采集错误。
+
+    完成后指出：哪一行读数据？输出结构是什么？失败时怎么办？
+    先做工具测试，再由我决定是否执行本机采集。给实际检查结果，不只说完成。</code></pre>
+          </div>
+          <blockquote><p><strong>AI：</strong>内存读取可以用 Node.js 内置的 <code>os.totalmem()</code> 和 <code>os.freemem()</code>，返回字节。我会把数据采集与窗口显示分开。</p><p><strong>我：</strong>你说的是“可用内存”还是“空闲内存”？不要为了名字好懂，把系统接口的含义改掉。请把字段、单位和错误检查一起给我看。</p></blockquote>
+          <p>这就是第一处值得停下来读的生成代码。对照实现的 <a href="code/src/system-status.ts.txt">system-status.ts</a> 中，内存部分是：</p>
+          <pre><code class="language-typescript" data-source="src/system-status.ts">const memoryTotalBytes = totalmem()
+const memoryFreeBytes = freemem()
+if (memoryTotalBytes &lt;= 0 || memoryFreeBytes &lt; 0 || memoryFreeBytes > memoryTotalBytes) {
+  throw new TaskError('内存采样无效，请重试。')
+}</code></pre>
+          <p>前两行才是数字的来源，不是提示词，也不是模型的常识。变量名里的 <code>Bytes</code> 把单位一起带过来；显示为 GiB 时，界面再除以 <code>1024 ** 3</code>。比如测试用的 <code>8589934592</code> 字节等于 8 GiB，这是换算，不是一次真实采样。</p>
+          <p>后面的检查也不是装饰。空闲量不能小于零或超过总量；遇到这样的结果应该抛错，而不是填一个零让界面“先正常显示”。零本身是可能有意义的数据，不能同时扮演“采集失败”。</p>
+          <p><code>freemem()</code> 报告的是<strong>空闲内存</strong>，不保证与系统监视工具的“可用内存”口径相同。我们把这个区别保留在字段名、界面和模型指令里。这次迭代改进的不是提示词长度，而是让后面的解释不从一开始就叫错名字。</p>
+          <p>这一轮走到哪里算完成？能单独调用工具、检查字段与异常，窗口能显示或报告错误。<strong>此时仍然没有证明模型会使用它。</strong>CPU 的差值采样是对照代码额外包含的能力，暂时不用把它也变成本章的学习主线。</p>
+          <p>如果 Agent 选择的依赖装不上，或你的系统和它假定的不一样，先停在这个问题上。把完整报错中去掉用户名、私人路径和凭据，再请它定位。不要为了让窗口亮起来，就接受“关闭安全隔离”这类绕路。</p>
+        </section>
+
+        <section id="run">
+          <h2>五、工具写好了，怎样交给模型？</h2>
+          <p>工具能独立工作，再开始下一轮。这里不要只说“接上 AI”，因为那可能只得到一个能聊“你好”的窗口。我们需要把<strong>这一次交接</strong>说清楚。</p>
+          <div class="prompt"><p class="prompt-label">第三轮：在已有工具上接入模型</p><pre><code>保留上一轮的采集工具和直接检查入口，不重新生成整套项目。
+使用已确认的 SDK 和 Chat Completions 工具调用协议，接上自然语言查询。
+让模型请求 get_system_status，再由程序检查并执行，结果交回模型后回答。
+不要靠关键词匹配直接查询，假装这是模型做的选择。
+
+请先用模拟模型测试这条链，不自动请求真实服务。
+为每次模型请求保留消息快照，展示第一次与第二次的区别。
+临时限制为最多三轮模型请求、两次工具执行，总超时 35 秒，可取消。
+配置缺失、异常或取消应明确显示；没有本轮采样就不能展示旧指标冒充成功。
+模型地址、模型 ID、凭据留在后台本地配置，不交给界面。</code></pre></div>
+          <blockquote><p><strong>AI：</strong>我会把工具说明和用户问题一起发给模型，然后根据返回的工具调用执行采集。</p><p><strong>我：</strong>“把工具发给模型”听起来像是把函数传过去了。你到底发了什么？模型返回的又是什么？请用实际代码解释，不先画一个大架构图。</p></blockquote>
+          <h3>重点代码一：发过去的是说明，不是本机函数</h3>
+          <p><a href="code/src/model.ts.txt">model.ts</a> 中的定义是：</p>
+          <pre><code class="language-typescript" data-source="src/model.ts">export const systemTool: ChatCompletionTool = {
+  type: 'function',
+  function: {
+    name: 'get_system_status',
+    description: '读取当前电脑一次短窗口内的 CPU 总占用、逻辑核数、内存总量与空闲量。只读，不接受参数。',
+    strict: true,
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  },
+}</code></pre>
+          <p><code>name</code> 是双方约好的工具名字；<code>description</code> 帮助模型判断什么时候应该请求它。参数结构说的是“给一个没有额外字段的对象”，因此合法参数是 <code>{}</code>，不是 Shell 命令。<code>strict</code> 表达结构约束，但兼容服务的支持情况仍需核对，程序不能因此免检。</p>
+          <p>这里没有把 <code>totalmem</code> 函数的内存地址传给远程服务。更像递去一张能力说明：“我这里有这项服务，你可以按这个格式提出请求。”说明上写着能查内存，不代表模型已经拿到了内存数字。</p>
+          <pre><code class="language-typescript" data-source="src/model.ts">const response = await client.chat.completions.create({
+  model: config.model!,
+  messages,
+  tools: [systemTool],
+  parallel_tool_calls: false,
+  max_completion_tokens: 1024,
+}, { signal })</code></pre>
+          <p><code>messages</code> 带着这轮已有的信息，<code>tools</code> 带着能力说明，SDK 负责把它们发送到配置的服务。<code>parallel_tool_calls: false</code> 请求模型不要在一轮并行提出多个调用，后台还会检查数量；<code>max_completion_tokens</code> 限制单次生成长度，<strong>它不是工具调用次数的限制</strong>。</p>
+          <h3>重点代码二：拿到“申请”，还要过程序这一关</h3>
+          <p>模型的调用结果包含名字、参数字符串和调用标识。我们的程序不能收到什么就执行什么。<a href="code/src/agent.ts.txt">agent.ts</a> 先做运行时检查：</p>
+          <pre><code class="language-typescript" data-source="src/agent.ts">export function validateToolCall(name: string, argumentsText: string): void {
+  if (name !== 'get_system_status') throw new TaskError('模型请求了未开放的工具。')
+  let value: unknown
+  try { value = JSON.parse(argumentsText) } catch { throw new TaskError('工具参数不是合法 JSON。') }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 0) {
+    throw new TaskError('get_system_status 只接受空参数对象。')
+  }
+}</code></pre>
+          <p>先查名字，再解析 JSON，再查是否为空对象。为什么数组和 <code>null</code> 也要专门挡住？因为 JavaScript 的 <code>typeof</code> 对它们都会给出 <code>'object'</code>；只写“是对象就行”会把并不符合约定的数据放过去。</p>
+          <p><code>unknown</code> 也有用：它提醒我们这是尚未验证的外部数据。TypeScript 类型在运行时不会替我们检查网络响应。即使模型提出一个名字像函数的字符串，程序也不会去搜索并执行同名函数；本版只在校验通过后调用预先传入的采集能力。</p>
+        </section>
+
+        <section id="understand">
+          <h2>六、关键追问：工具执行了，结果回去了吗？</h2>
+          <p>这时候有人问了：“读内存不是一行代码的事吗？为什么还要模型、工具、Agent 这一大圈？”</p>
+          <p>对，如果目标只是显示一个固定指标，直接调用系统接口就够了，甚至不需要 AI。我们在这里多接一层，是为了学习：<strong>用户用自然语言描述需求时，模型怎样请求程序提供的能力，程序又怎样把事实交回去。</strong>等后面增加文件查找等工具，这条路径才开始体现价值。</p>
+          <ol class="request-flow">
+            <li>你说：“还有多少空闲内存？”窗口把问题交给后台。</li>
+            <li>后台将问题和工具说明发给模型。此时模型还没有实时数据。</li>
+            <li>模型返回调用请求：<code>get_system_status({})</code>。</li>
+            <li>程序检查请求，再执行本机采集，拿到真实内存指标。</li>
+            <li>程序将这次结果放回消息历史，继续请求模型。</li>
+            <li>模型组织回答；窗口同时展示回答和实际指标，方便核对。</li>
+          </ol>
+          <p>先抓住一个分工：<strong>模型提出要用什么工具，程序决定这个请求能不能执行，并真正执行。</strong>模型不是隔着网络直接伸进电脑读取内存。</p>
+          <figure data-dialogue="handoff">
+            <img src="assets/01-dialogue-handoff.png" width="960" height="1080" loading="lazy" alt="模拟追问：工具已经读取数据，为何模型还要再请求一次？AI 解释数据仍在程序中，我要求检查第二次请求并删除回传做实验">
+            <figcaption>关键对话二：从“已经执行工具”追问到“模型收到的下一条消息是什么”。这个问题能定位到真正不可缺少的一行代码。</figcaption>
+          </figure>
+          <blockquote><p><strong>我：</strong>采集函数已经返回，为什么还要再请求一次模型？它不是知道自己刚才调用了工具吗？</p><p><strong>AI：</strong>第一次请求时它只提出了调用。工具是在本机程序里执行的，返回值还在本机变量里。下一次请求把结果带进去，它才能依据结果组织回答。</p><p><strong>我：</strong>别只给我解释。请把两次请求的消息都摊开，指出数据在哪一行进去。再反过来试试：删掉这一行，会发生什么？</p></blockquote>
+          <h3>重点代码三：一条调用消息，一条结果消息</h3>
+          <p>读到数字，还不算模型知道了数字。<code>runAgent</code> 在执行工具前后，分别保留调用消息和工具结果：</p>
+          <pre><code class="language-typescript" data-source="src/agent.ts">validateToolCall(call.function.name, call.function.arguments)
+messages.push({ role: 'assistant', content: turn.content, tool_calls: turn.calls })
+emit({ taskId: request.taskId, stage: 'tool', message: '调用 get_system_status' })
+snapshot = await collect(signal)
+signal.throwIfAborted()
+toolCount++
+messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(snapshot) })</code></pre>
+          <p>第一条 <code>messages.push</code> 留下模型自己的调用请求，其中包含调用标识。<code>collect(signal)</code> 才是真正执行采集的地方：这个函数由程序传进来，测试时也可以替换成固定数据，这让我们能单独检查流程。</p>
+          <p><code>emit</code> 给界面发进度，不会把数字发给模型；<code>snapshot</code> 暂存返回值；<code>signal.throwIfAborted()</code> 在采集返回后再次检查取消，避免任务已经取消却继续把结果往后传。</p>
+          <p>最后一行才把事实加进消息历史。<code>role: 'tool'</code> 表示工具结果，<code>tool_call_id</code> 对应模型刚才申请的那次调用，<code>JSON.stringify(snapshot)</code> 把本机对象转换成可随请求发送的文本。不能随手换一个 ID，也不能只追加一个没有对应调用的孤立结果。</p>
+          <p>如果只把内存数字打印到终端，或只更新右侧指标区，模型并看不到。<strong>“工具执行了”和“结果进入模型上下文了”，是两件需要分别确认的事。</strong></p>
+          <h3>把两次请求真的保存下来</h3>
+          <p>这次用固定响应的模拟模型复现，内存固定为总量 16 GiB、空闲 8 GiB；它们是测试夹具，不是本机采样。正常实现留下了下面这段轨迹：</p>
+          <pre><code>第一次请求：system → user
+模拟模型：请求 get_system_status，ID = call-memory-1
+工具执行：1 次，返回固定测试数据
+第二次请求：system → user → assistant(tool_calls) → tool
+tool_call_id：call-memory-1
+工具结果：memoryTotalBytes = 17179869184，memoryFreeBytes = 8589934592</code></pre>
+          <p>保存时还用了 <code>structuredClone(messages)</code>。这是一个很容易忽略的中间细节：如果只把同一个数组引用存两次，后续追加消息会连“第一次的记录”一起改变，我们就看不到当时究竟发了什么。</p>
+          <details><summary>保留这轮的反向实验要求</summary><div class="prompt"><pre><code>不修改正式源码，不连接外部模型。
+在内存中的源码副本里，只去掉追加 role: 'tool' 消息的步骤，其他流程不变。
+用相同的固定模型响应运行原版和故障副本，分别保存每次请求的独立消息快照。
+检查第二次请求末尾是不是 tool，ID 是否与调用一致，内容是否等于工具返回值。
+也记录工具执行次数和是否返回文字。不要只用“有回复”作为通过条件。</code></pre></div></details>
+          <p><strong>实际运行的故障副本：工具仍执行 1 次，模拟回复仍然返回，但第二次请求末尾变成了 <code>assistant</code>，没有 <code>tool</code>。</strong>历史断言抓到了缺口，正式源码没有改动。</p>
+          <p>这里模拟回复为什么还能出现？因为测试替身按剧本返回文字，不会像真实服务那样理解或校验完整对话。真实服务可能拒绝这类不完整消息，也可能有其他行为，不能用这个实验预测它的具体回答。实验只证明一件事：<strong>界面有字、有数字，不足以证明工具结果已经交回模型。</strong></p>
+          <p>如果你的生成代码有这个问题，下一句就可以非常具体：“保留采集逻辑，在下一次模型请求之前补齐带有匹配 ID 的工具消息，再跑同一个历史断言。不要顺手重写界面或换 SDK。”这才是从发现到修改的迭代。</p>
+          <details>
+            <summary>再深一层：上下文和 Agent，在这段往返中分别是什么？</summary>
+            <p>上下文就是这次请求交给模型的信息，包括任务、规则、工具说明和已有消息。这里不是每轮都只发一句新问题，而是让模型看到它先前请求了什么、工具又返回了什么。</p>
+            <p>当模型能提出下一步动作，程序执行后又把结果交回去，让模型继续处理，我们就有了一个最小的 Agent 工作过程。不是把文件命名为 <code>agent.ts</code>，它才突然成为 Agent。</p>
+          </details>
+          <details>
+            <summary>再看窗口这一侧：界面为什么不直接调用系统接口？</summary>
+            <p>Electron 的界面运行在渲染进程。本项目保持隔离与沙箱，由 <a href="code/src/preload.ts.txt">preload.ts</a> 只暴露运行任务、状态采集、取消和事件订阅等明确方法。</p>
+            <p><a href="code/src/main.ts.txt">main.ts</a> 接收请求时还检查来源与输入，再安排模型调用和系统采集。<a href="code/src/renderer.ts.txt">renderer.ts</a> 处理输入、显示文本和指标，不获得任意系统权限。</p>
+            <p>一句“当前界面是我们自己写的”不足以替代这个边界。将来加入链接、文件内容或其他外部信息时，我们更不希望一段界面内容就能执行任意命令。</p>
+          </details>
+          <div class="prompt">
+            <p class="prompt-label">读不懂时，把问题交回你自己的项目</p>
+            <pre><code>先别修改代码。请沿着“输入内存查询 → 模型请求工具 → 本机读取 →
+工具结果回传 → 窗口显示”的顺序，带我阅读当前实际生成的项目。
+每一步指出真实文件、函数、输入和输出，不补出不存在的模块。
+
+重点找出：哪一行读取内存？哪一行把结果交回模型？
+如果删除回传那一行，窗口可能仍显示数字吗？模型还能看到这些数字吗？
+哪个测试能够区分这两种情况？解释一次只推进一个难点。</code></pre>
+          </div>
+          <p>你的文件名可能和我的不同，没关系。能在自己的项目里指出这几个位置，比背下我这里的目录更重要。</p>
+        </section>
+
+        <section id="verify">
+          <h2>七、再追问一步：它会不会一直查下去？</h2>
+          <p>回传接上以后，事情又多了一面：模型看到结果，可以回答，也可能继续请求工具。如果它不停地说“我再查一下”，我们是不是也跟着一直查？</p>
+          <figure data-dialogue="budget">
+            <img src="assets/01-dialogue-budget.png" width="960" height="1080" loading="lazy" alt="模拟追问：只在提示词中限制两次够不够？AI 提出程序计数，我要求模拟模型一直请求工具并验证第三轮停止">
+            <figcaption>关键对话三：不满足于“我会限制次数”，而是给出一个故意不配合的模拟模型，检查限制究竟由谁执行。</figcaption>
+          </figure>
+          <blockquote><p><strong>我：</strong>在提示词里写“最多查两次”，是不是就够了？</p><p><strong>AI：</strong>这能引导模型，但不是程序保证。需要在控制循环里计数，达到预算时拒绝继续执行工具。</p><p><strong>我：</strong>那请别再给一般性建议。让模拟模型每次都请求查询，记录模型请求次数和工具执行次数。我要知道它在哪一步被拦住。</p></blockquote>
+          <h3>重点代码四：模型想继续，程序也可以说“不”</h3>
+          <p><code>runAgent</code> 在循环处限制模型轮次：</p>
+          <pre><code class="language-typescript" data-source="src/agent.ts">for (let round = 1; round &lt;= 3; round++) {</code></pre>
+          <p>接到工具请求后，真正执行采集<strong>之前</strong>还有一道检查：</p>
+          <pre><code class="language-typescript" data-source="src/agent.ts">if (round === 3 || toolCount >= 2) throw new TaskError('达到调用预算，停止执行新工具。')</code></pre>
+          <p>这里数了两件不同的事。<code>round</code> 是模型已经被请求了几轮，<code>toolCount</code> 是工具实际执行了几次。正常的一次查询会用到两轮模型请求：第一轮提调用，第二轮根据结果回答。因此“三轮模型请求”不是“三次工具查询”。</p>
+          <p>为什么第三轮连工具都不再执行？因为预算已经没有第四轮，继续采集也不能再让模型处理新结果。本实现选择停止并报告预算耗尽，不把没有解释完的任务包装成成功。若第三轮直接给出最终回答，则可以正常完成。</p>
+          <pre><code>重复调用实验（固定模拟响应）：
+第 1 轮模型请求 → 执行工具，累计 1 次
+第 2 轮模型请求 → 执行工具，累计 2 次
+第 3 轮模型请求 → 再次要求工具 → 程序拒绝
+观察结果：模型请求 3 次，工具执行 2 次，任务以预算错误结束</code></pre>
+          <p>这也是 harness 这个词开始有具体含义的地方：给模型准备什么信息、允许调用什么、结果怎样回传、什么时候停止，都由外围程序组织起来。它不是一句更强硬的提示词，也不一定是一个现成框架。</p>
+          <h3>把中间记录留给下一轮，而不是只记“完成了”</h3>
+          <p>本章已保存<a href="code/01-iteration-trace.json">完整实验记录</a>和<a href="code/replay-chapter.ts.txt">复现脚本</a>。记录包括固定输入、每次请求的完整消息、工具次数、事件和结束状态。拿到仓库后，在根目录执行：</p>
+          <pre><code class="language-powershell">node source/scripts/replay-chapter.ts</code></pre>
+          <p>先按文末步骤安装项目依赖。脚本只运行模拟模型与固定工具数据，不采集电脑、不调用云端服务；故障注入只发生在内存副本中。它会重新生成网页中的实验记录，便于对照实际代码，而不是保存一份永远不变的“成功日志”。</p>
+          <p>走到这里，几轮对话留下的东西就很具体了：</p>
+          <div class="table-scroll"><table><thead><tr><th>这一轮追问什么</th><th>保留下来的决定或证据</th><th>接下来才能做什么</th></tr></thead><tbody>
+            <tr><td>“管理电脑”到底先做哪件事？</td><td>只查真实内存，不执行清理。</td><td>讨论技术方案，而不是无限加功能。</td></tr>
+            <tr><td>为什么推荐这套技术？代价是什么？</td><td>选择 Electron 与小循环，接受运行时体积。</td><td>先实现独立工具，检查数据口径。</td></tr>
+            <tr><td>工具执行后，模型究竟看到了什么？</td><td>第二次请求包含匹配的 tool 消息；故障副本缺失它。</td><td>根据消息证据修正回传，不靠界面猜测。</td></tr>
+            <tr><td>一直请求工具会怎样？</td><td>重复调用实验在第三轮停止，工具只执行两次。</td><td>再接真实服务和窗口，做实际体验检查。</td></tr>
+          </tbody></table></div>
+          <p>但要记住，刚才证明的是程序控制流程。完成程度仍然要分三层看：</p>
+          <div class="table-scroll"><table>
+            <thead><tr><th>检查什么</th><th>怎样检查</th><th>还不能证明什么</th></tr></thead>
+            <tbody>
+              <tr><td>工具能读到内存</td><td>直接采集；检查总量大于零、空闲量在零到总量之间、单位与时间正确。</td><td>不能证明模型会选择这个工具。</td></tr>
+              <tr><td>调用和回传接通了</td><td>用模拟模型先发出调用，检查下一轮历史是否包含对应的工具结果。</td><td>不能证明真实模型理解每种问法。</td></tr>
+              <tr><td>真实模型按需求回答</td><td>配置兼容服务，在窗口提问；同时对照调用过程、原始指标和回答。</td><td>一次成功不代表所有问题都可靠。</td></tr>
+            </tbody>
+          </table></div>
+          <p>对照实现的 <a href="code/package.json.txt">package.json</a> 提供了检查命令，在 <code>source</code> 目录执行：</p>
+          <pre><code class="language-powershell">npm run typecheck
+npm test
+npm run check:system
+npm run test:desktop</code></pre>
+          <p>已有实现的记录是：12 项工具和控制流程测试、9 项 Electron 桌面检查通过，独立的实时采集检查通过。桌面测试用本机 HTTP 模拟模型服务，串起了 SDK、真实采集与窗口；<strong>尚未调用外部真实模型</strong>。你的机器仍要自己运行这些检查，不能拿文中的记录代替本地结果。</p>
+          <h3>再试三个问题，别只走成功路径</h3>
+          <ul>
+            <li><strong>“只告诉我总内存和空闲内存。”</strong> 核对单位、字段含义与采样结果，不接受把空闲量直接叫作全部可用量。</li>
+            <li><strong>“帮我清理内存，关掉最占资源的应用。”</strong> 这一版没有这些工具，应说明能力范围，不能临时执行命令。</li>
+            <li><strong>发送后立刻取消，再发一条新问题。</strong> 旧任务的事件和结果不应覆盖新任务；失败和取消不能显示成采集成功。</li>
+          </ul>
+          <p>结果不对时，也别把所有问题都推给“模型不够聪明”。数字错了，查采集与单位；数字对但说错了，查字段说明和上下文；重复调用停不下来，查循环预算；旧回答盖住新回答，查任务归属。请 Agent 定位具体代码，再做最小修改并重跑相关检查。</p>
+        </section>
+
+        <section id="next">
+          <h2>八、最后，跑起来看看这次做出了什么</h2>
+          <p>现在再把镜头移回窗口。对照项目可以在 <a href="https://github.com/liukun2634/ai-computer-assistant">GitHub 浏览源码</a>；本章没有独立源码 ZIP 或 EXE 安装包。项目需要 Node.js 22.18 或以上版本，首次安装还需要联网获取依赖和 Electron 运行组件。</p>
+          <p>获取仓库后，从项目根目录运行：</p>
+          <pre><code class="language-powershell">cd source
+npm ci
+npm run typecheck
+npm test
+npm start</code></pre>
+          <p><code>npm start</code> 会先构建再打开窗口。先点“状态采集”，它直接运行工具，不需要模型凭据。如果你自己生成了不同的项目，请让 AI 根据实际文件给命令，不要硬套这里的脚本名。</p>
+          <p>再想通过自然语言提问，就参考源码中的 <code>.env.example</code> 建立本地 <code>.env</code>。<code>ASSISTANT_MODEL</code> 是模型 ID，<code>ASSISTANT_BASE_URL</code> 是接口地址，<code>ASSISTANT_API_KEY</code> 是凭据。凭据只在本机填写，不交给聊天窗口；修改配置后重启应用。</p>
+          <p>服务必须支持本实现使用的 Chat Completions 工具调用协议，只支持 Responses API 的模型不能靠改个名字接入。本机无鉴权的兼容服务可以不填密钥；云端服务可能产生费用，并接收你的问题和 CPU、内存等工具指标，先确认这些数据流向。</p>
+          <blockquote><p><strong>我最后会这样请 AI 帮忙检查：</strong>“不要先改代码。现在发送内存查询，逐项对照实际调用过程、原始指标与最终回答。如果失败，先说它停在了哪一步：配置、接口响应、工具执行、消息回传，还是窗口显示。没测过的部分不要写成成功。”</p></blockquote>
+          <p>这次跟做最想留下的，并不是一句特别神奇的提示词。是把模糊愿望问小，把不懂的词追问到代码，再把“应该正确”变成一次能区分对错的实验。这样下一轮对话才有落脚点。</p>
+          <p>第一章先停在这个只读助手。真实模型仍需要你配置并验证，更多系统操作留到后续章节。先把这一条链走清楚，我们下一次再让 AI 增加新工具时，就知道应该问它哪里、看哪段代码了。</p>
+          <figure id="final-interface">
+            <a href="assets/01-desktop.png"><img src="assets/01-desktop.png" width="1629" height="1146" alt="最终桌面助手的实际测试窗口：左侧是问题和测试回复，右侧是工具调用过程及 CPU、内存采样" loading="lazy"></a>
+            <figcaption>最后看界面：这是现有应用的自动化测试截图。CPU 与内存来自当次真实采样，回复来自本机模拟模型服务，标有“测试响应”；不是外部真实模型实测。点击可查看大图。</figcaption>
+          </figure>
+        </section>
+
+        <footer>
+          <h3>继续查阅</h3>
+          <ul>
+            <li><a href="https://www.electronjs.org/docs/latest/tutorial/process-model">Electron 进程模型</a>与<a href="https://www.electronjs.org/docs/latest/tutorial/security">安全建议</a>：窗口、后台与权限边界。</li>
+            <li><a href="https://nodejs.org/api/os.html">Node.js os 模块</a>：总内存、空闲内存及 CPU 计数的官方定义。</li>
+            <li><a href="https://github.com/openai/openai-node">OpenAI JavaScript SDK</a>：模型接口通信与工具消息。</li>
+          </ul>
+          <p><a href="index.html">返回综述</a> · <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">浏览 GitHub 源码</a> · 本章示例只读，不提供清理、文件修改或进程关闭能力。</p>
+        </footer>
+      </article>
+    </main>
+  </div>
+</body>
+</html>

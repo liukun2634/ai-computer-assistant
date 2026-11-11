@@ -1,0 +1,8 @@
+node_modules/
+source/out/
+source/dist/
+source/release/
+source/test-results/
+.env
+.env.*
+!.env.example

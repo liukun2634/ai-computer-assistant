@@ -1,0 +1,61 @@
+export const MAX_INPUT_LENGTH = 4000
+export const RUN_CHANNEL = 'assistant:run'
+export const STATUS_CHANNEL = 'assistant:status'
+export const CANCEL_CHANNEL = 'assistant:cancel'
+export const EVENT_CHANNEL = 'assistant:event'
+
+export type SystemStatus = {
+  sampledAt: string
+  cpuWindowMs: number
+  cpuUsagePercent: number
+  logicalCores: number
+  memoryTotalBytes: number
+  memoryFreeBytes: number
+}
+
+export type TaskEvent = {
+  taskId: string
+  stage: 'model' | 'tool' | 'answer'
+  message: string
+}
+
+export type TaskRequest = { taskId: string; text: string }
+export type TaskResult = {
+  taskId: string
+  state: 'completed' | 'failed' | 'cancelled'
+  text: string
+  snapshot?: SystemStatus
+}
+
+export type AssistantApi = {
+  run(request: TaskRequest): Promise<TaskResult>
+  inspectSystem(taskId: string): Promise<TaskResult>
+  cancel(taskId: string): Promise<void>
+  onEvent(listener: (event: TaskEvent) => void): () => void
+}
+
+export class TaskError extends Error {}
+
+export function parseTaskId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(value)) {
+    throw new TaskError('任务标识无效。')
+  }
+  return value
+}
+
+export function parseTaskRequest(value: unknown): TaskRequest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TaskError('任务请求必须是对象。')
+  }
+  const request = value as Record<string, unknown>
+  if (Object.keys(request).sort().join(',') !== 'taskId,text') {
+    throw new TaskError('任务请求包含不支持的字段。')
+  }
+  const taskId = parseTaskId(request.taskId)
+  if (typeof request.text !== 'string') throw new TaskError('输入必须是文字。')
+  const text = request.text.trim()
+  if (!text || text.length > MAX_INPUT_LENGTH) {
+    throw new TaskError('请输入 1 到 4000 个字符。')
+  }
+  return { taskId, text }
+}

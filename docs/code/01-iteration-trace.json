@@ -1,0 +1,272 @@
+{
+  "evidence": "Executed local teaching experiment; scripted model responses and fixed fixture, not a real model or system measurement.",
+  "agentSourceEncoding": "utf8-lf",
+  "agentSourceSha256": "beccfec86f03dac0c3a938b611fb07a2029fc839342cf8d53d3064d4593a9b78",
+  "originalSourceUnchanged": true,
+  "fixture": {
+    "sampledAt": "2026-01-01T00:00:00.000Z",
+    "cpuWindowMs": 500,
+    "cpuUsagePercent": 25,
+    "logicalCores": 4,
+    "memoryTotalBytes": 17179869184,
+    "memoryFreeBytes": 8589934592
+  },
+  "baseline": {
+    "requests": [
+      [
+        {
+          "role": "system",
+          "content": "你是只读电脑状态助手，用中文回答。询问当前电脑状态时调用 get_system_status，不能猜测数据。memoryFreeBytes 是操作系统报告的空闲内存，不等于应用用量，也不保证等于所有可回收内存。CPU 百分比来自短时采样，不能据此断言持续故障或变慢根因。没有工具证据就不能声称已查看电脑；第一版不能清理、关闭应用、查文件或修改项目。"
+        },
+        {
+          "role": "user",
+          "content": "Query total memory and free memory."
+        }
+      ],
+      [
+        {
+          "role": "system",
+          "content": "你是只读电脑状态助手，用中文回答。询问当前电脑状态时调用 get_system_status，不能猜测数据。memoryFreeBytes 是操作系统报告的空闲内存，不等于应用用量，也不保证等于所有可回收内存。CPU 百分比来自短时采样，不能据此断言持续故障或变慢根因。没有工具证据就不能声称已查看电脑；第一版不能清理、关闭应用、查文件或修改项目。"
+        },
+        {
+          "role": "user",
+          "content": "Query total memory and free memory."
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "call-memory-1",
+              "type": "function",
+              "function": {
+                "name": "get_system_status",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call-memory-1",
+          "content": "{\"sampledAt\":\"2026-01-01T00:00:00.000Z\",\"cpuWindowMs\":500,\"cpuUsagePercent\":25,\"logicalCores\":4,\"memoryTotalBytes\":17179869184,\"memoryFreeBytes\":8589934592}"
+        }
+      ]
+    ],
+    "events": [
+      {
+        "taskId": "chapter-replay",
+        "stage": "model",
+        "message": "请求模型，第 1 轮"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "tool",
+        "message": "调用 get_system_status"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "model",
+        "message": "请求模型，第 2 轮"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "answer",
+        "message": "回答已返回，可对照采样数据"
+      }
+    ],
+    "toolExecutions": 1,
+    "state": "completed",
+    "answer": "TEST RESPONSE: total 16 GiB, free 8 GiB.",
+    "error": null
+  },
+  "missingResult": {
+    "requests": [
+      [
+        {
+          "role": "system",
+          "content": "你是只读电脑状态助手，用中文回答。询问当前电脑状态时调用 get_system_status，不能猜测数据。memoryFreeBytes 是操作系统报告的空闲内存，不等于应用用量，也不保证等于所有可回收内存。CPU 百分比来自短时采样，不能据此断言持续故障或变慢根因。没有工具证据就不能声称已查看电脑；第一版不能清理、关闭应用、查文件或修改项目。"
+        },
+        {
+          "role": "user",
+          "content": "Query total memory and free memory."
+        }
+      ],
+      [
+        {
+          "role": "system",
+          "content": "你是只读电脑状态助手，用中文回答。询问当前电脑状态时调用 get_system_status，不能猜测数据。memoryFreeBytes 是操作系统报告的空闲内存，不等于应用用量，也不保证等于所有可回收内存。CPU 百分比来自短时采样，不能据此断言持续故障或变慢根因。没有工具证据就不能声称已查看电脑；第一版不能清理、关闭应用、查文件或修改项目。"
+        },
+        {
+          "role": "user",
+          "content": "Query total memory and free memory."
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "call-memory-1",
+              "type": "function",
+              "function": {
+                "name": "get_system_status",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      ]
+    ],
+    "events": [
+      {
+        "taskId": "chapter-replay",
+        "stage": "model",
+        "message": "请求模型，第 1 轮"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "tool",
+        "message": "调用 get_system_status"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "model",
+        "message": "请求模型，第 2 轮"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "answer",
+        "message": "回答已返回，可对照采样数据"
+      }
+    ],
+    "toolExecutions": 1,
+    "state": "completed",
+    "answer": "TEST RESPONSE: total 16 GiB, free 8 GiB.",
+    "error": null,
+    "faultDetected": true,
+    "expectedLastRole": "tool",
+    "observedLastRole": "assistant"
+  },
+  "repeatedCalls": {
+    "requests": [
+      [
+        {
+          "role": "system",
+          "content": "你是只读电脑状态助手，用中文回答。询问当前电脑状态时调用 get_system_status，不能猜测数据。memoryFreeBytes 是操作系统报告的空闲内存，不等于应用用量，也不保证等于所有可回收内存。CPU 百分比来自短时采样，不能据此断言持续故障或变慢根因。没有工具证据就不能声称已查看电脑；第一版不能清理、关闭应用、查文件或修改项目。"
+        },
+        {
+          "role": "user",
+          "content": "Query total memory and free memory."
+        }
+      ],
+      [
+        {
+          "role": "system",
+          "content": "你是只读电脑状态助手，用中文回答。询问当前电脑状态时调用 get_system_status，不能猜测数据。memoryFreeBytes 是操作系统报告的空闲内存，不等于应用用量，也不保证等于所有可回收内存。CPU 百分比来自短时采样，不能据此断言持续故障或变慢根因。没有工具证据就不能声称已查看电脑；第一版不能清理、关闭应用、查文件或修改项目。"
+        },
+        {
+          "role": "user",
+          "content": "Query total memory and free memory."
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "call-memory-1",
+              "type": "function",
+              "function": {
+                "name": "get_system_status",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call-memory-1",
+          "content": "{\"sampledAt\":\"2026-01-01T00:00:00.000Z\",\"cpuWindowMs\":500,\"cpuUsagePercent\":25,\"logicalCores\":4,\"memoryTotalBytes\":17179869184,\"memoryFreeBytes\":8589934592}"
+        }
+      ],
+      [
+        {
+          "role": "system",
+          "content": "你是只读电脑状态助手，用中文回答。询问当前电脑状态时调用 get_system_status，不能猜测数据。memoryFreeBytes 是操作系统报告的空闲内存，不等于应用用量，也不保证等于所有可回收内存。CPU 百分比来自短时采样，不能据此断言持续故障或变慢根因。没有工具证据就不能声称已查看电脑；第一版不能清理、关闭应用、查文件或修改项目。"
+        },
+        {
+          "role": "user",
+          "content": "Query total memory and free memory."
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "call-memory-1",
+              "type": "function",
+              "function": {
+                "name": "get_system_status",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call-memory-1",
+          "content": "{\"sampledAt\":\"2026-01-01T00:00:00.000Z\",\"cpuWindowMs\":500,\"cpuUsagePercent\":25,\"logicalCores\":4,\"memoryTotalBytes\":17179869184,\"memoryFreeBytes\":8589934592}"
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "call-memory-2",
+              "type": "function",
+              "function": {
+                "name": "get_system_status",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call-memory-2",
+          "content": "{\"sampledAt\":\"2026-01-01T00:00:00.000Z\",\"cpuWindowMs\":500,\"cpuUsagePercent\":25,\"logicalCores\":4,\"memoryTotalBytes\":17179869184,\"memoryFreeBytes\":8589934592}"
+        }
+      ]
+    ],
+    "events": [
+      {
+        "taskId": "chapter-replay",
+        "stage": "model",
+        "message": "请求模型，第 1 轮"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "tool",
+        "message": "调用 get_system_status"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "model",
+        "message": "请求模型，第 2 轮"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "tool",
+        "message": "调用 get_system_status"
+      },
+      {
+        "taskId": "chapter-replay",
+        "stage": "model",
+        "message": "请求模型，第 3 轮"
+      }
+    ],
+    "toolExecutions": 2,
+    "state": "failed",
+    "answer": null,
+    "error": "达到调用预算，停止执行新工具。"
+  }
+}

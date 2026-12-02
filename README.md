@@ -2,15 +2,33 @@
 
 跟着编程 Agent，从查询一次内存开始，做出自己的桌面助手，再沿着实际代码理解工具调用与 Agent 优化。
 
-可以先跟着做出功能，也可以停下来深挖原理。后续逐步增加文件查找、应用管理等能力，并讨论上下文、任务规划、评测和优化；每章交代自己的起点，可以单独阅读。
+可以先跟着做出功能，也可以停下来深挖原理。当前支持 CPU/内存只读采集，以及一次授权目录内的文件名查找。查找默认不调用模型；AI 文件任务分别确认首次发送与文件名回传。后续再讨论上下文、任务规划、评测和优化；每章交代自己的起点，可以单独阅读。
 
 ## 阅读入口
 
 - [系列目录](docs/index.html)
 - [第一章：先让助手查一次内存](docs/01-computer-status.html)
+- [第二章：找文件，先把权限说清楚](docs/02-file-search.html)
 - [源码说明](source/README.md)
 
-第一章包含桌面源码、分步提示词、代码讲解和实际测试截图。现有实现已验证真实 CPU/内存采集、模拟模型调用与桌面交互；外部真实模型需要自行配置并验证。
+两章包含分步需求、代码讲解和实际测试截图。第一章快照保持独立历史基线，当前源码已进入第二章。已验证真实 CPU/内存采集、合成文件查找、模拟模型调用与桌面授权流程；没有调用外部真实模型或付费 API，也没有正式安装包。
+
+## 本地运行
+
+需要 Node.js 22.18 或以上。在仓库根目录运行：
+
+```powershell
+npm --prefix source ci
+npm --prefix source run typecheck
+npm --prefix source test
+npm --prefix source run test:desktop
+node source/scripts/replay-chapter.ts
+node source/scripts/snapshot-chapter-02.mjs --check
+node source/tests/site.mjs
+npm --prefix source start
+```
+
+先使用“状态采集”或选择练习目录后“本地查找”，无需模型凭据。模型配置、发送的数据及可能费用见[源码说明](source/README.md)。文件查找只枚举名称与元数据，不读取正文、不修改文件；敏感名过滤是有限防线，结果达到限制会标记不完整。
 
 ## 项目结构
 
@@ -20,6 +38,7 @@ ai-computer-assistant/
     docs/
         index.html
         01-computer-status.html
+        02-file-search.html
         assets/
         code/
     source/

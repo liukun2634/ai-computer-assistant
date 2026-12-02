@@ -21,7 +21,8 @@
         <p class="nav-heading">文档</p>
         <a href="index.html">综述</a>
         <p class="nav-heading">动手开发</p><a href="01-computer-status.html" aria-current="page"><span class="nav-number">01</span> 先让助手查一次内存</a>
-        <p class="nav-heading">接下来探索</p><span class="nav-planned">增加新工具 <small>待更新</small></span><span class="nav-planned">Agent 优化 <small>待更新</small></span><span class="nav-planned">评测与日常使用 <small>待更新</small></span>
+        <a href="02-file-search.html"><span class="nav-number">02</span> 找文件，先把权限说清楚</a>
+        <p class="nav-heading">接下来探索</p><span class="nav-planned">Agent 优化 <small>待更新</small></span><span class="nav-planned">评测与日常使用 <small>待更新</small></span>
         <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
       </nav>
     </details>
@@ -33,6 +34,8 @@
         <a href="#choices">三、方案先别定，追问代价</a>
         <a href="#build">四、先让数字有真实出处</a>
         <a href="#run">五、工具怎样交给模型</a>
+        <a href="#generated-files">生成文件与职责</a>
+        <a href="#agent-control-flow">任务契约与控制流程</a>
         <a href="#understand">六、执行了，结果回去了吗</a>
         <a href="#verify">七、它会不会一直查下去</a>
         <a href="#next">八、最后，看看做出的界面</a>
@@ -49,6 +52,7 @@
           <p>当然，我不只想得到一份“能运行，但看不懂”的代码。写到关键地方，我们也停下来问问：它为什么这样做？模型又是怎么知道我电脑的内存的？<strong>我也是跟着学习的人，不是站在终点给大家报答案。</strong></p>
           <p>所以这一章不只展示“我给了一段提示词，AI 就把软件写好了”。我们把中间几步也留下来：它给了什么建议，我哪里没听懂，下一句为什么这样问，最后又检查了哪段代码。只想先实现功能，可以先照着对话推进；遇到代码讲解不懂，也可以跳过后再回来。</p>
           <p class="reading-note">下面的开发对话是基于本项目代码重建的模拟推演，不是某次会话的逐字记录。对话负责展示怎样提问和迭代；代码、实验结果与最终界面会分别交代依据。</p>
+          <p class="reading-note">本章讲解、代码快照与实验记录冻结在已发布的 <code>472736a</code> 阶段；以下 12 项测试、9 项桌面检查是该阶段记录。当前 <code>source</code> 已进入<a href="02-file-search.html">第二章的文件查找实现</a>，运行它会看到新能力；本章原始 Agent 仍由文末命令从冻结快照独立回放，截图与代码讲解不随当前源码改写。</p>
         </div>
 
         <section id="start">
@@ -145,9 +149,9 @@ const memoryFreeBytes = freemem()
 if (memoryTotalBytes &lt;= 0 || memoryFreeBytes &lt; 0 || memoryFreeBytes > memoryTotalBytes) {
   throw new TaskError('内存采样无效，请重试。')
 }</code></pre>
-          <p>前两行才是数字的来源，不是提示词，也不是模型的常识。变量名里的 <code>Bytes</code> 把单位一起带过来；显示为 GiB 时，界面再除以 <code>1024 ** 3</code>。比如测试用的 <code>8589934592</code> 字节等于 8 GiB，这是换算，不是一次真实采样。</p>
-          <p>后面的检查也不是装饰。空闲量不能小于零或超过总量；遇到这样的结果应该抛错，而不是填一个零让界面“先正常显示”。零本身是可能有意义的数据，不能同时扮演“采集失败”。</p>
-          <p><code>freemem()</code> 报告的是<strong>空闲内存</strong>，不保证与系统监视工具的“可用内存”口径相同。我们把这个区别保留在字段名、界面和模型指令里。这次迭代改进的不是提示词长度，而是让后面的解释不从一开始就叫错名字。</p>
+          <p>先确定这个函数的契约：<code>collectSystemStatus(signal)</code> 不接收用户指令，只接收取消信号；成功时返回 <code>SystemStatus</code>，失败时抛出异常。它负责采集事实，不负责选择工具或解释结果。上面的两次系统调用返回字节，显示层再除以 <code>1024 ** 3</code> 换算为 GiB。例如 <code>8589934592</code> 字节等于 8 GiB，这是测试数据的单位换算，不是本机实测值。</p>
+          <p>范围检查维护的是两条数据约束：<code>memoryTotalBytes > 0</code>，以及 <code>0 &lt;= memoryFreeBytes &lt;= memoryTotalBytes</code>。违反约束时函数抛错，调用者不能把这次采集当成正常结果。这里不能用零值代替异常，因为零空闲内存与“采集失败”是不同的状态。这些检查证明的是数值范围合理，不证明数据能解释电脑变慢的原因。</p>
+          <p>再区分字段语义与采样时序。<code>freemem()</code> 表示系统报告的<strong>空闲内存</strong>，不保证等于系统监视工具中的“可用内存”。实际函数先完成两次 CPU 累计计数采样，再读取内存并记录时间；CPU 百分比描述一个时间窗口，内存描述随后读取时的状态，两者不是严格同一瞬间的原子快照。数据结构保留 <code>cpuWindowMs</code> 和 <code>sampledAt</code>，正是为了让解释有明确口径。</p>
           <p>这一轮走到哪里算完成？能单独调用工具、检查字段与异常，窗口能显示或报告错误。<strong>此时仍然没有证明模型会使用它。</strong>CPU 的差值采样是对照代码额外包含的能力，暂时不用把它也变成本章的学习主线。</p>
           <p>如果 Agent 选择的依赖装不上，或你的系统和它假定的不一样，先停在这个问题上。把完整报错中去掉用户名、私人路径和凭据，再请它定位。不要为了让窗口亮起来，就接受“关闭安全隔离”这类绕路。</p>
         </section>
@@ -165,8 +169,99 @@ if (memoryTotalBytes &lt;= 0 || memoryFreeBytes &lt; 0 || memoryFreeBytes > memo
 临时限制为最多三轮模型请求、两次工具执行，总超时 35 秒，可取消。
 配置缺失、异常或取消应明确显示；没有本轮采样就不能展示旧指标冒充成功。
 模型地址、模型 ID、凭据留在后台本地配置，不交给界面。</code></pre></div>
+          <h3 id="generated-files">先建立结构：文件职责、运行位置与接口边界</h3>
+          <p>代码生成后，我先要求 AI 解释系统怎样运行，而不是按文件名依次介绍。“这个文件负责模型，那个文件负责工具”还不够，我们需要知道：<strong>谁调用谁、传递什么数据、在哪里检查、失败由谁处理。</strong>理解这条链，下一轮才知道应该修改哪一层。</p>
+          <blockquote><p><strong>我：</strong>先别加功能。沿一次内存查询，说明实际文件的职责、输入输出和运行位置。区分跨进程通信、模型网络请求与进程内函数调用，再解释关键分支。不要只复述文件名或代码语法。</p><p><strong>AI：</strong>先区分运行边界，再看任务接口和状态变化。文件目录用来定位实现，不能把每个文件都理解成一个独立服务。</p></blockquote>
+          <div class="file-guide">
+            <p>下面是<strong>本章对照实现最终留下的目录</strong>，路径都相对于仓库的 <code>source/</code>。它不是一次生成的清单：上一轮先有窗口和采集，这一轮接模型，后面的实验脚本也会逐步补进来。你的 AI 可能起了不同的文件名，我们要对照的是职责，不是要求它把名字改得一模一样。</p>
+            <div class="table-scroll"><table><thead><tr><th>运行边界</th><th>主要文件</th><th>交互方式与限制</th></tr></thead><tbody>
+              <tr><td>渲染进程与隔离的 Preload 环境</td><td>index.html、style.css、renderer.ts、preload.ts</td><td>界面通过 contextBridge 暴露的方法发起受限 IPC 请求，不直接获得 Node.js 或任意 IPC 权限。</td></tr>
+              <tr><td>Electron 主进程</td><td>main.ts、agent.ts、model.ts、system-status.ts</td><td>主进程校验入口，再通过进程内函数调用组织任务；系统采集与 SDK 调用都在这一侧执行。</td></tr>
+              <tr><td>模型服务</td><td>由 model.ts 中的 SDK 客户端访问</td><td>接收消息和工具说明，返回文本或调用请求。本地或云端服务都不直接执行本机采集函数。</td></tr>
+            </tbody></table></div>
+            <pre><code>source/
+  README.md
+  package.json
+  package-lock.json
+  tsconfig.json
+  build.mjs
+  .env.example
+  src/
+    index.html
+    style.css
+    renderer.ts
+    preload.ts
+    main.ts
+    contracts.ts
+    model.ts
+    agent.ts
+    system-status.ts
+  tests/
+    system-status.test.ts
+    agent.test.ts
+    desktop.mjs
+  scripts/
+    check-system.ts
+    replay-chapter.ts</code></pre>
+            <h4>第一组：界面、IPC 与任务入口</h4>
+            <p><strong><code>src/index.html</code> 定义页面结构与内容安全策略。</strong>输入框、按钮、回答区和指标区在这里声明，<code>renderer.ts</code> 根据元素标识绑定行为。它不包含系统采集或模型访问逻辑。</p>
+            <p><strong><code>src/style.css</code> 负责展示规则。</strong>布局、消息样式、指标状态和窄屏适配在这一层处理，不参与任务选择、采集或结果判定。</p>
+            <p><strong><a href="code/src/renderer.ts.txt">src/renderer.ts</a> 管理界面侧的交互状态。</strong><code>execute</code> 发起自然语言任务或直接采集，任务标识用于关联进度与结果；<code>showSnapshot</code> 完成单位换算和显示。它消费 <code>TaskResult</code>，不自行生成系统指标，也不直接访问模型凭据。</p>
+            <p><strong><a href="code/src/preload.ts.txt">src/preload.ts</a> 定义可供页面调用的能力边界。</strong>它通过 <code>contextBridge</code> 暴露 <code>window.assistant</code>，内部转发固定 IPC 通道。事件订阅只交付数据，不泄露 Electron 原始事件对象，并返回取消订阅函数。限制暴露接口不等于请求可信，主进程仍要再次校验。</p>
+            <p><strong><a href="code/src/main.ts.txt">src/main.ts</a> 负责入口校验和任务生命周期。</strong>它创建窗口、读取配置，验证请求来自指定窗口的主页面，并检查输入结构。<code>perform</code> 管理单任务互斥、取消和总超时，捕获任务执行异常并转换为界面可显示的结果。</p>
+            <p><strong><a href="code/src/contracts.ts.txt">src/contracts.ts</a> 定义跨模块的数据契约与入口检查。</strong><code>TaskRequest</code>、<code>TaskResult</code>、<code>SystemStatus</code> 分别描述请求、结果和采样字段；通道名与长度限制也集中于此。TypeScript 类型提供静态约束，<code>parseTaskRequest</code> 等函数提供运行时校验，二者作用不同。</p>
+            <h4>第二组：协议适配、任务控制与事实采集</h4>
+            <p><strong><a href="code/src/model.ts.txt">src/model.ts</a> 是模型协议适配层。</strong>它检查配置，声明工具，调用 Chat Completions 接口，检查结束原因与拒绝响应，再将回复统一为 <code>ModelTurn</code>。协议相关逻辑留在这里，不负责分发或执行系统工具。</p>
+            <p><strong><a href="code/src/agent.ts.txt">src/agent.ts</a> 是任务控制层。</strong><code>runAgent</code> 持有本次任务的消息历史与计数器，根据模型返回值决定回答、执行工具、继续请求或抛错。模型客户端和采集函数由调用者传入，因此同一套控制逻辑可以连接真实能力，也可以连接测试替身。它不保存跨任务的长期记忆。</p>
+            <p><strong><a href="code/src/system-status.ts.txt">src/system-status.ts</a> 是只读工具实现。</strong><code>collectSystemStatus</code> 采集系统数据并返回 <code>SystemStatus</code>；<code>calculateCpuUsage</code> 将两次累计计数转换为窗口内的占用比例。该层不解析自然语言，也不依赖模型服务。</p>
+            <p>把这几组连起来，一次查询就不再是一堆孤立文件：</p>
+            <pre><code>renderer.ts 接收输入
+  → preload.ts 通过受限方法传递请求
+  → main.ts 校验来源与输入，启动任务
+  → agent.ts 准备消息，调用 model.ts
+  → 模型提出工具请求，回到 agent.ts 校验
+  → system-status.ts 实际采集，结果交回 agent.ts
+  → agent.ts 追加结果，再经 model.ts 请求模型
+  → 结果经 main.ts 和 Preload 桥梁返回 renderer.ts 显示</code></pre>
+            <p><code>contracts.ts</code> 不必在这条箭头链里单独“跑一步”：它提供的是各环节共用的约定。直接点击“状态采集”时，主进程会调用采集工具，绕过 <code>agent.ts</code> 和 <code>model.ts</code>。这也解释了为什么不接模型，窗口仍能显示数字。</p>
+            <h4>第三组：程序怎么装、怎么启动、配置放哪里？</h4>
+            <p><strong><a href="code/package.json.txt">package.json</a> 是项目的依赖和命令入口。</strong>使用哪些包、需要什么 Node.js 版本、Electron 从哪个构建文件启动，都在这里声明。运行 <code>npm test</code> 或 <code>npm start</code>，实际执行的是其中的 <code>scripts</code>，不是 npm 猜出来的动作。</p>
+            <p><strong><code>package-lock.json</code> 记录解析后的具体依赖树。</strong>它与 <code>package.json</code> 配合，让 <code>npm ci</code> 按已锁定的版本安装。通常交给 npm 维护，不让 AI 手工拼一个看起来合理的版本清单；更换依赖时，相关锁文件也应一起更新。</p>
+            <p><strong><code>tsconfig.json</code> 规定 TypeScript 怎样检查应用源码。</strong>当前配置启用严格检查，并设置 <code>noEmit</code>：<code>npm run typecheck</code> 负责查类型，不输出应用运行文件。当前检查范围是 <code>src/</code>，不能因为这一步通过，就声称所有脚本或桌面行为都经过验证。</p>
+            <p><strong><code>build.mjs</code> 才负责生成运行文件。</strong>它使用 esbuild 分别构建主进程、Preload 和界面脚本，输出到 <code>dist/</code>，同时复制页面与样式。三种入口运行环境不同，所以不是把所有 TypeScript 拼成一个文件交给浏览器。它目前做的是开发运行所需的构建，不是生成 EXE 安装包。</p>
+            <p><strong><code>.env.example</code> 是模型配置的空白示例。</strong>它告诉我们需要模型 ID、地址和凭据哪些字段，本身不是可用账号。需要接模型时，才在本机建立 <code>.env</code>；真实值由主进程读取，不放进界面源码，也不提交进仓库。</p>
+            <p><strong><code>README.md</code> 留下这个应用怎么运行的说明。</strong>环境要求、启动命令、模型配置和验证边界都应与实际脚本一致。下次换一台电脑，或者把代码交给别人时，不能只说“看我前面的聊天记录”。</p>
+            <h4>第四组：它是真的能工作，还是只看起来完成了？</h4>
+            <p><strong><code>tests/system-status.test.ts</code> 检查底层规则。</strong>它用确定的计数验证 CPU 差值计算，覆盖异常采样、取消和输入校验。这类检查容易复现，不能用电脑当时恰好显示的某个百分比作为固定答案。</p>
+            <p><strong><code>tests/agent.test.ts</code> 检查工具循环。</strong>模拟模型先提出工具调用，再返回文字，测试检查结果有没有进入下一轮消息，以及未知工具、非法参数、预算耗尽和取消是否按预期处理。它很适合回答“程序有没有把这条链连对”，不证明真实模型能理解所有说法。</p>
+            <p><strong><code>tests/desktop.mjs</code> 检查实际桌面窗口。</strong>它启动 Electron 和本机模型模拟服务，操作中文输入、发送、取消与采集，并检查权限边界和窄屏显示。这里的系统采样是真的，模型回应是测试替身；不要把这两件事混成“已测过云端模型”。</p>
+            <p><strong><code>scripts/check-system.ts</code> 是工具的独立自检入口。</strong>它直接执行一次本机只读采集，检查范围、字段和采样窗口，只打印检查结论，不打印采集数值。怀疑系统工具是否可用时，可以先运行 <code>npm run check:system</code>，不必把窗口和模型一起启动。</p>
+            <p><strong><a href="code/replay-chapter.ts.txt">scripts/replay-chapter.ts</a> 是后面两次教学实验的复现入口。</strong>它使用固定工具数据和模拟模型，保存消息快照，比较正常回传、缺失回传和持续请求三种情况，并输出到文档站的实验记录中。它不读取本机状态，也不属于应用启动流程；我们后面用它检查解释有没有落到可观察的事实。</p>
+            <p>安装后还会看到 <code>node_modules/</code>，构建后会有 <code>dist/</code>，桌面检查后会有 <code>test-results/</code>。分别是依赖、运行产物和测试产物，<strong>都不是应该直接修改的业务源码</strong>。尤其不要让 AI 修好 <code>dist/renderer.js</code> 就宣布完成，下次构建会把它覆盖；应该回到 <code>src/renderer.ts</code> 修改。</p>
+            <p>阅读顺序也就明确了：<strong>先用 contracts 确认数据结构，沿 main 找到任务入口，再读 agent 的分支；遇到模型请求转到 model，遇到采集转到 system-status，最后回到 renderer 核对可见结果。</strong>配置与构建文件回答“怎样运行”，测试文件回答“哪些行为已有证据”，不应与主执行链混为一谈。</p>
+          </div>
+          <h3 id="agent-control-flow">先确定任务契约，再分析分支与状态</h3>
+          <p>文件职责清楚后，我们把分析范围收敛到 <code>runAgent</code>。它的输入不只有用户文字，还包括执行这次任务所依赖的能力：</p>
+          <pre><code class="language-typescript" data-source="src/agent.ts">export async function runAgent(
+  request: TaskRequest,
+  model: ModelClient,
+  collect: (signal: AbortSignal) => Promise&lt;SystemStatus>,
+  signal: AbortSignal,
+  emit: (event: TaskEvent) => void,
+): Promise&lt;TaskResult> {</code></pre>
+          <p><code>request</code> 提供任务标识与问题；<code>model.next</code> 负责一次模型请求；<code>collect</code> 负责采集；<code>signal</code> 传递取消或超时；<code>emit</code> 发布进度。这里采用依赖注入：控制层使用接口而不自己创建网络客户端或绑定系统函数。测试可以替换模型与采集能力，同时运行原有控制代码。</p>
+          <p>函数内有三个关键状态：<code>messages</code> 保存下一次模型请求的上下文，<code>snapshot</code> 保存本次任务最近一次成功采集的结果，<code>toolCount</code> 记录已完成的工具执行次数。它们每次调用都会重新创建；连续发送两条问题，并不自动获得跨任务对话历史。</p>
+          <p>每轮模型响应回来后，代码按下面的顺序分支。顺序很重要：限制条件必须在实际工具执行之前检查。</p>
+          <div class="table-scroll"><table><thead><tr><th>条件</th><th>代码行为</th><th>结果</th></tr></thead><tbody>
+            <tr><td>没有工具调用</td><td>检查文本非空，然后返回回答及可选的 snapshot。</td><td>结束任务；是否采集过必须另看 snapshot。</td></tr>
+            <tr><td>有多个工具调用，或预算已耗尽</td><td>抛出异常，不执行新工具。</td><td>本版不拆分并行调用，也不无限重试。</td></tr>
+            <tr><td>只有一次调用且仍有预算</td><td>检查调用标识、工具名与参数；执行 collect；追加对应工具结果。</td><td>进入下一轮模型请求。</td></tr>
+            <tr><td>检查、模型请求或采集失败，或检测到取消</td><td>异常退出 runAgent，由外层 perform 处理。</td><td>返回失败或取消状态，不用正常数据掩盖异常。</td></tr>
+          </tbody></table></div>
+          <p><strong><code>state: 'completed'</code> 在这里表示控制流程返回了回答，不表示一定执行过工具，更不表示回答已被证明正确。</strong>例如问候语可以直接返回文字，此时 <code>snapshot</code> 不存在；对内存查询，还必须核对本轮采样与回答内容。指令中写“没有证据不要声称已查看电脑”只是对模型的要求，程序实际保证的是结果结构与采样状态分开呈现，并没有实现对自然语言真实性的自动证明。</p>
+          <p>认完文件，我们再回到刚才那句“让模型请求工具”。现在知道该找哪两个文件了：接口形状看 <code>model.ts</code>，是否执行看 <code>agent.ts</code>。下一句就能问得更具体。</p>
           <blockquote><p><strong>AI：</strong>我会把工具说明和用户问题一起发给模型，然后根据返回的工具调用执行采集。</p><p><strong>我：</strong>“把工具发给模型”听起来像是把函数传过去了。你到底发了什么？模型返回的又是什么？请用实际代码解释，不先画一个大架构图。</p></blockquote>
-          <h3>重点代码一：发过去的是说明，不是本机函数</h3>
+          <h3>重点代码一：工具协议与模型响应的职责边界</h3>
           <p><a href="code/src/model.ts.txt">model.ts</a> 中的定义是：</p>
           <pre><code class="language-typescript" data-source="src/model.ts">export const systemTool: ChatCompletionTool = {
   type: 'function',
@@ -177,8 +272,8 @@ if (memoryTotalBytes &lt;= 0 || memoryFreeBytes &lt; 0 || memoryFreeBytes > memo
     parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
   },
 }</code></pre>
-          <p><code>name</code> 是双方约好的工具名字；<code>description</code> 帮助模型判断什么时候应该请求它。参数结构说的是“给一个没有额外字段的对象”，因此合法参数是 <code>{}</code>，不是 Shell 命令。<code>strict</code> 表达结构约束，但兼容服务的支持情况仍需核对，程序不能因此免检。</p>
-          <p>这里没有把 <code>totalmem</code> 函数的内存地址传给远程服务。更像递去一张能力说明：“我这里有这项服务，你可以按这个格式提出请求。”说明上写着能查内存，不代表模型已经拿到了内存数字。</p>
+          <p>这段定义建立的是工具调用协议。<code>name</code> 用于标识能力，<code>description</code> 提供选择工具所需的语义信息；<code>parameters</code> 限定输入为对象，空的属性集合配合 <code>additionalProperties: false</code> 表示不允许附加字段，合法参数是 <code>{}</code>。它描述的是可请求的能力，不包含本机函数实现，也不包含实时指标。</p>
+          <p><code>strict: true</code> 请求服务遵守结构约束，但不能替代本机授权与校验：服务是否支持该协议是一层，返回数据是否符合约定是一层，程序是否允许执行又是一层。这里不把三个问题合并成“模型已经知道怎么调用，所以可以直接执行”。</p>
           <pre><code class="language-typescript" data-source="src/model.ts">const response = await client.chat.completions.create({
   model: config.model!,
   messages,
@@ -186,8 +281,9 @@ if (memoryTotalBytes &lt;= 0 || memoryFreeBytes &lt; 0 || memoryFreeBytes > memo
   parallel_tool_calls: false,
   max_completion_tokens: 1024,
 }, { signal })</code></pre>
-          <p><code>messages</code> 带着这轮已有的信息，<code>tools</code> 带着能力说明，SDK 负责把它们发送到配置的服务。<code>parallel_tool_calls: false</code> 请求模型不要在一轮并行提出多个调用，后台还会检查数量；<code>max_completion_tokens</code> 限制单次生成长度，<strong>它不是工具调用次数的限制</strong>。</p>
-          <h3>重点代码二：拿到“申请”，还要过程序这一关</h3>
+          <p><code>messages</code> 提供本轮上下文，<code>tools</code> 提供能力声明，SDK 负责协议通信。<code>parallel_tool_calls: false</code> 是服务端生成约束，本机仍会检查调用数量；<code>max_completion_tokens</code> 限制单次生成长度，不能限制整个任务的轮次或总费用。</p>
+          <p>请求返回后，适配层还会检查 <code>finish_reason</code>：当前只接受 <code>stop</code> 与 <code>tool_calls</code>，输出截断等其他情况直接报错；显式拒绝响应和非 function 类型的调用也不会进入工具执行。通过这些检查后，数据被转换为 <code>{ content, calls }</code>，再交给控制层处理。适配层判断协议结果是否可继续使用，控制层才判断下一步动作。</p>
+          <h3>重点代码二：把外部调用请求转换为受控执行</h3>
           <p>模型的调用结果包含名字、参数字符串和调用标识。我们的程序不能收到什么就执行什么。<a href="code/src/agent.ts.txt">agent.ts</a> 先做运行时检查：</p>
           <pre><code class="language-typescript" data-source="src/agent.ts">export function validateToolCall(name: string, argumentsText: string): void {
   if (name !== 'get_system_status') throw new TaskError('模型请求了未开放的工具。')
@@ -197,8 +293,9 @@ if (memoryTotalBytes &lt;= 0 || memoryFreeBytes &lt; 0 || memoryFreeBytes > memo
     throw new TaskError('get_system_status 只接受空参数对象。')
   }
 }</code></pre>
-          <p>先查名字，再解析 JSON，再查是否为空对象。为什么数组和 <code>null</code> 也要专门挡住？因为 JavaScript 的 <code>typeof</code> 对它们都会给出 <code>'object'</code>；只写“是对象就行”会把并不符合约定的数据放过去。</p>
-          <p><code>unknown</code> 也有用：它提醒我们这是尚未验证的外部数据。TypeScript 类型在运行时不会替我们检查网络响应。即使模型提出一个名字像函数的字符串，程序也不会去搜索并执行同名函数；本版只在校验通过后调用预先传入的采集能力。</p>
+          <p>校验分三步：工具名必须在本版允许的集合内；参数字符串必须能解析成 JSON；解析结果必须是非空引用、非数组且没有属性的对象。这里的“非空引用”是排除 <code>null</code>，不是要求对象有字段。JavaScript 的 <code>typeof null</code> 和数组都为 <code>'object'</code>，因此只检查 <code>typeof</code> 不够。</p>
+          <p><code>unknown</code> 要求代码先缩小类型范围，再访问对象；真正的运行时保护来自这些条件和 <code>throw</code>，不是类型声明本身。上层还检查单次调用数量和非空调用标识。本版没有根据模型字符串动态查找函数，也没有 <code>eval</code> 或任意命令执行：通过校验后，只会调用预先注入的 <code>collect</code>。</p>
+          <p>因此，模型即使请求未知工具或给出 <code>{"command":"..."}</code>，也不能扩展程序的权限。反过来，这些校验只覆盖本工具约定的调用形状，不意味着已验证模型回答的内容正确。</p>
         </section>
 
         <section id="understand">
@@ -219,7 +316,7 @@ if (memoryTotalBytes &lt;= 0 || memoryFreeBytes &lt; 0 || memoryFreeBytes > memo
             <figcaption>关键对话二：从“已经执行工具”追问到“模型收到的下一条消息是什么”。这个问题能定位到真正不可缺少的一行代码。</figcaption>
           </figure>
           <blockquote><p><strong>我：</strong>采集函数已经返回，为什么还要再请求一次模型？它不是知道自己刚才调用了工具吗？</p><p><strong>AI：</strong>第一次请求时它只提出了调用。工具是在本机程序里执行的，返回值还在本机变量里。下一次请求把结果带进去，它才能依据结果组织回答。</p><p><strong>我：</strong>别只给我解释。请把两次请求的消息都摊开，指出数据在哪一行进去。再反过来试试：删掉这一行，会发生什么？</p></blockquote>
-          <h3>重点代码三：一条调用消息，一条结果消息</h3>
+          <h3>重点代码三：工具执行与消息历史的一致性</h3>
           <p>读到数字，还不算模型知道了数字。<code>runAgent</code> 在执行工具前后，分别保留调用消息和工具结果：</p>
           <pre><code class="language-typescript" data-source="src/agent.ts">validateToolCall(call.function.name, call.function.arguments)
 messages.push({ role: 'assistant', content: turn.content, tool_calls: turn.calls })
@@ -228,12 +325,13 @@ snapshot = await collect(signal)
 signal.throwIfAborted()
 toolCount++
 messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(snapshot) })</code></pre>
-          <p>第一条 <code>messages.push</code> 留下模型自己的调用请求，其中包含调用标识。<code>collect(signal)</code> 才是真正执行采集的地方：这个函数由程序传进来，测试时也可以替换成固定数据，这让我们能单独检查流程。</p>
-          <p><code>emit</code> 给界面发进度，不会把数字发给模型；<code>snapshot</code> 暂存返回值；<code>signal.throwIfAborted()</code> 在采集返回后再次检查取消，避免任务已经取消却继续把结果往后传。</p>
-          <p>最后一行才把事实加进消息历史。<code>role: 'tool'</code> 表示工具结果，<code>tool_call_id</code> 对应模型刚才申请的那次调用，<code>JSON.stringify(snapshot)</code> 把本机对象转换成可随请求发送的文本。不能随手换一个 ID，也不能只追加一个没有对应调用的孤立结果。</p>
+          <p>按执行顺序看，第一条 <code>messages.push</code> 保存模型提出的调用，接着 <code>collect(signal)</code> 执行工具，最后一条 <code>push</code> 保存结果。这三步不能用“已经调用工具”一句话概括，因为它们分别改变消息历史、产生外部事实、建立调用与结果的关联。</p>
+          <p>下一轮请求前，历史需要满足一个具体约束：<strong>结果消息的 <code>tool_call_id</code> 对应上一条调用中的 ID，<code>content</code> 是这次工具返回值的序列化结果。</strong><code>JSON.stringify</code> 只负责把对象转换成协议所需的文本，不负责证明数据真实；数据来源要继续追到 <code>collect</code>。</p>
+          <p><code>snapshot</code> 保存最近一次采集，供最终界面显示；<code>messages</code> 保留已追加的调用历史，供下一次模型请求使用。多次采集时，两者不是同一份“历史”：前者覆盖为最新结果，后者继续累积。<code>emit</code> 则属于进度通知，即使界面已经显示“调用工具”，也不能证明采集或回传成功。</p>
+          <p>失败路径同样决定这里的顺序。采集抛错时不会增加 <code>toolCount</code>，也不会追加正常工具结果；采集返回后若发现任务已取消，<code>throwIfAborted</code> 会阻止继续回传。此时本次函数退出，不再发送这段未完成的历史。当前没有把采集异常作为错误工具消息交回模型重试，这是本版的失败即停止策略。</p>
           <p>如果只把内存数字打印到终端，或只更新右侧指标区，模型并看不到。<strong>“工具执行了”和“结果进入模型上下文了”，是两件需要分别确认的事。</strong></p>
           <h3>把两次请求真的保存下来</h3>
-          <p>这次用固定响应的模拟模型复现，内存固定为总量 16 GiB、空闲 8 GiB；它们是测试夹具，不是本机采样。正常实现留下了下面这段轨迹：</p>
+          <p>验证这一约束，需要查看第二次请求的输入，而不是只查看最后一句回答。实验固定模型响应和工具数据，内存总量为 16 GiB、空闲为 8 GiB；它们是测试夹具，不是本机采样。正常实现留下了下面的轨迹：</p>
           <pre><code>第一次请求：system → user
 模拟模型：请求 get_system_status，ID = call-memory-1
 工具执行：1 次，返回固定测试数据
@@ -247,7 +345,8 @@ tool_call_id：call-memory-1
 检查第二次请求末尾是不是 tool，ID 是否与调用一致，内容是否等于工具返回值。
 也记录工具执行次数和是否返回文字。不要只用“有回复”作为通过条件。</code></pre></div></details>
           <p><strong>实际运行的故障副本：工具仍执行 1 次，模拟回复仍然返回，但第二次请求末尾变成了 <code>assistant</code>，没有 <code>tool</code>。</strong>历史断言抓到了缺口，正式源码没有改动。</p>
-          <p>这里模拟回复为什么还能出现？因为测试替身按剧本返回文字，不会像真实服务那样理解或校验完整对话。真实服务可能拒绝这类不完整消息，也可能有其他行为，不能用这个实验预测它的具体回答。实验只证明一件事：<strong>界面有字、有数字，不足以证明工具结果已经交回模型。</strong></p>
+          <p>这个实验只改变“是否追加工具结果”一个条件；相同的模型响应和采集夹具保留不变，观察量则是第二次请求的消息角色、调用标识和结果内容。因此它能定位回传步骤的作用，而不是把协议错误、网络故障与采集失败混在一起。</p>
+          <p>模拟回复仍然出现，是因为测试替身按固定序列返回文字，没有实现真实服务的消息校验。真实服务可能拒绝不完整历史，也可能有其他行为，不能用此实验预测具体回复。这里验证的是程序的消息构造，<strong>不是模型理解能力，更不是最终回答的准确率</strong>。</p>
           <p>如果你的生成代码有这个问题，下一句就可以非常具体：“保留采集逻辑，在下一次模型请求之前补齐带有匹配 ID 的工具消息，再跑同一个历史断言。不要顺手重写界面或换 SDK。”这才是从发现到修改的迭代。</p>
           <details>
             <summary>再深一层：上下文和 Agent，在这段往返中分别是什么？</summary>
@@ -281,23 +380,27 @@ tool_call_id：call-memory-1
             <figcaption>关键对话三：不满足于“我会限制次数”，而是给出一个故意不配合的模拟模型，检查限制究竟由谁执行。</figcaption>
           </figure>
           <blockquote><p><strong>我：</strong>在提示词里写“最多查两次”，是不是就够了？</p><p><strong>AI：</strong>这能引导模型，但不是程序保证。需要在控制循环里计数，达到预算时拒绝继续执行工具。</p><p><strong>我：</strong>那请别再给一般性建议。让模拟模型每次都请求查询，记录模型请求次数和工具执行次数。我要知道它在哪一步被拦住。</p></blockquote>
-          <h3>重点代码四：模型想继续，程序也可以说“不”</h3>
+          <h3>重点代码四：有界循环、取消与失败语义</h3>
           <p><code>runAgent</code> 在循环处限制模型轮次：</p>
           <pre><code class="language-typescript" data-source="src/agent.ts">for (let round = 1; round &lt;= 3; round++) {</code></pre>
           <p>接到工具请求后，真正执行采集<strong>之前</strong>还有一道检查：</p>
           <pre><code class="language-typescript" data-source="src/agent.ts">if (round === 3 || toolCount >= 2) throw new TaskError('达到调用预算，停止执行新工具。')</code></pre>
-          <p>这里数了两件不同的事。<code>round</code> 是模型已经被请求了几轮，<code>toolCount</code> 是工具实际执行了几次。正常的一次查询会用到两轮模型请求：第一轮提调用，第二轮根据结果回答。因此“三轮模型请求”不是“三次工具查询”。</p>
-          <p>为什么第三轮连工具都不再执行？因为预算已经没有第四轮，继续采集也不能再让模型处理新结果。本实现选择停止并报告预算耗尽，不把没有解释完的任务包装成成功。若第三轮直接给出最终回答，则可以正常完成。</p>
+          <p><code>round</code> 计模型请求轮次，<code>toolCount</code> 在采集成功且取消检查通过后才增加，两个计数对象不同。当前每轮最多执行一个工具，并且在第三轮执行前拒绝新工具，所以一次任务最多请求三轮模型、完成两次工具执行。单工具成功后回答的常见路径是两轮模型请求、一次工具执行。</p>
+          <p>第三轮为什么不能再采集？因为执行结果还需要后续请求才能交给模型处理，而当前没有第四轮预算。边界检查放在采集之前，可以避免一次注定无法完成后续解释的操作。无工具调用的回答分支先于这条检查，因此第三轮直接返回非空文字仍可正常结束。这是本版的预算策略，不是所有 Agent 都必须采用的固定轮次。</p>
           <pre><code>重复调用实验（固定模拟响应）：
 第 1 轮模型请求 → 执行工具，累计 1 次
 第 2 轮模型请求 → 执行工具，累计 2 次
 第 3 轮模型请求 → 再次要求工具 → 程序拒绝
 观察结果：模型请求 3 次，工具执行 2 次，任务以预算错误结束</code></pre>
-          <p>这也是 harness 这个词开始有具体含义的地方：给模型准备什么信息、允许调用什么、结果怎样回传、什么时候停止，都由外围程序组织起来。它不是一句更强硬的提示词，也不一定是一个现成框架。</p>
+          <p>次数预算并不等于时间预算。<code>model.ts</code> 将单次 SDK 请求超时设为 15 秒，并关闭 SDK 自动重试；<code>main.ts</code> 为整个任务组合手动取消信号与 35 秒超时信号，传给模型请求和采集函数：</p>
+          <pre><code class="language-typescript" data-source="src/main.ts">const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)])</code></pre>
+          <p>取消是协作式的：SDK、异步采样等待和循环中的检查共同响应信号，不是到点强制杀死线程。它能中止等待并阻止后续步骤，不能撤销已经完成的系统读取；未来增加有副作用的工具时，也不能把取消理解为自动回滚。</p>
+          <p>异常由 <code>main.ts</code> 的 <code>perform</code> 收束：手动取消返回 <code>cancelled</code>，其他执行异常返回 <code>failed</code>，并在 <code>finally</code> 中释放当前任务。请求来源和输入结构的检查发生在 <code>perform</code> 之前，校验失败会拒绝 IPC 请求，由界面处理调用失败。区分这两条路径，才能解释“收到失败结果”和“请求本身被拒绝”的差别。</p>
+          <p>这里的 harness 指任务外围的运行组织：入口校验、消息构造、工具执行、预算、取消和错误处理。专业分析要把每项约束定位到具体执行位置，不能用“加了安全提示词”概括全部保障。</p>
           <h3>把中间记录留给下一轮，而不是只记“完成了”</h3>
-          <p>本章已保存<a href="code/01-iteration-trace.json">完整实验记录</a>和<a href="code/replay-chapter.ts.txt">复现脚本</a>。记录包括固定输入、每次请求的完整消息、工具次数、事件和结束状态。拿到仓库后，在根目录执行：</p>
+          <p>本章已保存<a href="code/01-iteration-trace.json">完整实验记录</a>和<a href="code/replay-chapter.ts.txt">历史复现脚本快照</a>。记录包括固定输入、每次请求的完整消息、工具次数、事件和结束状态。使用仓库当前的只读校验脚本，在根目录执行：</p>
           <pre><code class="language-powershell">node source/scripts/replay-chapter.ts</code></pre>
-          <p>先按文末步骤安装项目依赖。脚本只运行模拟模型与固定工具数据，不采集电脑、不调用云端服务；故障注入只发生在内存副本中。它会重新生成网页中的实验记录，便于对照实际代码，而不是保存一份永远不变的“成功日志”。</p>
+          <p>先按文末步骤安装项目依赖。当前脚本从本章冻结的 Agent 和 contracts 文本快照内存编译，运行模拟模型与固定工具数据，不采集电脑、不调用云端服务；故障注入只发生在内存副本中。它读取既有实验记录，核对规范化 UTF-8/LF 源码 hash 与全部实验字段，不覆盖本章 trace 或历史脚本快照，也不把第二章的新 Agent 当成本章基线。</p>
           <p>走到这里，几轮对话留下的东西就很具体了：</p>
           <div class="table-scroll"><table><thead><tr><th>这一轮追问什么</th><th>保留下来的决定或证据</th><th>接下来才能做什么</th></tr></thead><tbody>
             <tr><td>“管理电脑”到底先做哪件事？</td><td>只查真实内存，不执行清理。</td><td>讨论技术方案，而不是无限加功能。</td></tr>
@@ -305,7 +408,15 @@ tool_call_id：call-memory-1
             <tr><td>工具执行后，模型究竟看到了什么？</td><td>第二次请求包含匹配的 tool 消息；故障副本缺失它。</td><td>根据消息证据修正回传，不靠界面猜测。</td></tr>
             <tr><td>一直请求工具会怎样？</td><td>重复调用实验在第三轮停止，工具只执行两次。</td><td>再接真实服务和窗口，做实际体验检查。</td></tr>
           </tbody></table></div>
-          <p>但要记住，刚才证明的是程序控制流程。完成程度仍然要分三层看：</p>
+          <p>测试证据也要与结论一一对应，而不是把“测试通过”当成整个系统可靠的证明：</p>
+          <div class="table-scroll"><table><thead><tr><th>要验证的行为</th><th>对应证据</th><th>结论边界</th></tr></thead><tbody>
+            <tr><td>结果进入下一轮请求，且 ID 与数据一致</td><td>agent.test.ts 的请求历史断言；缺失回传的故障实验。</td><td>验证消息构造，不验证模型解释正确。</td></tr>
+            <tr><td>未知工具、非法参数和一轮多个调用被拒绝</td><td>agent.test.ts 的校验与多调用用例。</td><td>覆盖当前单工具策略，不是任意工具系统的安全证明。</td></tr>
+            <tr><td>第三轮不再执行新工具</td><td>重复调用测试与本章实验记录中的 3 次请求、2 次执行。</td><td>证明次数边界；35 秒总超时需要另外的时序验证。</td></tr>
+            <tr><td>取消和采集异常不会变成正常采样结果</td><td>agent.test.ts 的取消、采集失败用例；desktop.mjs 的取消交互。</td><td>覆盖这些触发时机，不代表所有异步竞态均已验证。</td></tr>
+            <tr><td>没有工具调用时不附加伪造采样</td><td>agent.test.ts 的纯文字响应断言。</td><td>不保证模型文字不会声称自己已经查询。</td></tr>
+          </tbody></table></div>
+          <p>从整体功能看，还需要区分三个验证层次：</p>
           <div class="table-scroll"><table>
             <thead><tr><th>检查什么</th><th>怎样检查</th><th>还不能证明什么</th></tr></thead>
             <tbody>

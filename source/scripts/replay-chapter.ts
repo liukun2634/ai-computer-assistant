@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { runAgent } from '../src/agent.ts'
+import type { runAgent as CurrentRunAgent } from '../src/agent.ts'
 import type { SystemStatus, TaskEvent, TaskResult } from '../src/contracts.ts'
 import type { Message, ModelClient } from '../src/model.ts'
 
@@ -16,8 +16,22 @@ const fixture: SystemStatus = {
   memoryTotalBytes: 16 * 1024 ** 3,
   memoryFreeBytes: 8 * 1024 ** 3,
 }
-const agentFile = new URL('../src/agent.ts', import.meta.url)
+const agentFile = new URL('../../docs/code/src/agent.ts.txt', import.meta.url)
 const originalSource = readFileSync(agentFile, 'utf8')
+
+async function compileFrozen(contents: string): Promise<typeof CurrentRunAgent> {
+  const compiled = await build({
+    stdin: { contents, resolveDir: dirname(fileURLToPath(agentFile)), sourcefile: 'chapter-01-agent.ts', loader: 'ts' },
+    bundle: true, write: false, format: 'esm', platform: 'node', target: 'node22',
+    plugins: [{ name: 'frozen-contracts', setup(builder) {
+      builder.onResolve({ filter: /^\.\/contracts\.ts$/ }, () => ({ path: fileURLToPath(new URL('contracts.ts.txt', agentFile)) }))
+      builder.onLoad({ filter: /contracts\.ts\.txt$/ }, args => ({ contents: readFileSync(args.path, 'utf8'), loader: 'ts' }))
+    } }],
+  })
+  const module = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0]!.text).toString('base64')}`) as { runAgent: typeof CurrentRunAgent }
+  return module.runAgent
+}
+const runAgent = await compileFrozen(originalSource)
 
 async function replay(execute: typeof runAgent, repeat: boolean) {
   const requests: Message[][] = []
@@ -68,16 +82,7 @@ if (toolMessage.role === 'tool') {
 
 const resultLine = "    messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(snapshot) })"
 assert.equal(originalSource.split(resultLine).length, 2)
-const compiled = await build({
-  stdin: { contents: originalSource.replace(resultLine, ''), resolveDir: dirname(fileURLToPath(agentFile)), sourcefile: 'agent-memory-variant.ts', loader: 'ts' },
-  bundle: true,
-  write: false,
-  format: 'esm',
-  platform: 'node',
-  target: 'node22',
-})
-const variant = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0]!.text).toString('base64')}`) as { runAgent: typeof runAgent }
-const missingResult = await replay(variant.runAgent, false)
+const missingResult = await replay(await compileFrozen(originalSource.replace(resultLine, '')), false)
 assert.equal(missingResult.toolExecutions, 1)
 assert.equal(missingResult.state, 'completed')
 assert.equal(missingResult.requests[1]!.at(-1)!.role, 'assistant')
@@ -91,8 +96,8 @@ assert.match(repeatedCalls.error ?? '', /预算/)
 assert.equal(readFileSync(agentFile, 'utf8'), originalSource)
 
 const output = new URL('../../docs/code/01-iteration-trace.json', import.meta.url)
-mkdirSync(dirname(fileURLToPath(output)), { recursive: true })
-writeFileSync(output, JSON.stringify({
+const recorded = JSON.parse(readFileSync(output, 'utf8')) as unknown
+assert.deepEqual({
   evidence: 'Executed local teaching experiment; scripted model responses and fixed fixture, not a real model or system measurement.',
   agentSourceEncoding: 'utf8-lf',
   agentSourceSha256: createHash('sha256').update(originalSource.replaceAll('\r\n', '\n')).digest('hex'),
@@ -101,9 +106,8 @@ writeFileSync(output, JSON.stringify({
   baseline,
   missingResult: { ...missingResult, faultDetected: true, expectedLastRole: 'tool', observedLastRole: 'assistant' },
   repeatedCalls,
-}, null, 2) + '\n')
-copyFileSync(fileURLToPath(import.meta.url), new URL('../../docs/code/replay-chapter.ts.txt', import.meta.url))
+}, recorded)
 console.log('PASS baseline: 2 model requests, 1 tool execution, matching tool result in request 2.')
 console.log('PASS fault injection: tool still runs and scripted text still returns; history assertion detects the missing tool result.')
 console.log('PASS budget: 3 model requests, 2 tool executions; the third tool request is rejected.')
-console.log('Saved sanitized fixture-only request histories; production source unchanged.')
+console.log('PASS frozen chapter 01: utf8-lf SHA-256 and all recorded fields match; no files written.')

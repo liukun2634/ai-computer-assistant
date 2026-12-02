@@ -3,6 +3,9 @@ export const RUN_CHANNEL = 'assistant:run'
 export const STATUS_CHANNEL = 'assistant:status'
 export const CANCEL_CHANNEL = 'assistant:cancel'
 export const EVENT_CHANNEL = 'assistant:event'
+export const SELECT_CHANNEL = 'assistant:select-directory'
+export const SEARCH_CHANNEL = 'assistant:search'
+export const FILE_RUN_CHANNEL = 'assistant:run-files'
 
 export type SystemStatus = {
   sampledAt: string
@@ -20,21 +23,28 @@ export type TaskEvent = {
 }
 
 export type TaskRequest = { taskId: string; text: string }
+export type SearchRequest = { taskId: string; query: string }
+export type DirectorySelection = { selected: false } | { selected: true; expiresAt: number }
 export type TaskResult = {
   taskId: string
   state: 'completed' | 'failed' | 'cancelled'
   text: string
   snapshot?: SystemStatus
+  search?: import('./file-search.ts').SearchResult
 }
 
 export type AssistantApi = {
   run(request: TaskRequest): Promise<TaskResult>
   inspectSystem(taskId: string): Promise<TaskResult>
+  selectDirectory(): Promise<DirectorySelection>
+  searchFiles(request: SearchRequest): Promise<TaskResult>
+  runFiles(request: TaskRequest): Promise<TaskResult>
   cancel(taskId: string): Promise<void>
   onEvent(listener: (event: TaskEvent) => void): () => void
 }
 
 export class TaskError extends Error {}
+export class TaskCancelled extends TaskError {}
 
 export function parseTaskId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(value)) {

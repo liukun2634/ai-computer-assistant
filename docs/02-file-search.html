@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="给 AI 电脑助手增加授权目录内的文件名查找：从需求追问到一次授权、两次发送确认、有界枚举、代码解析和合成文件实验。">
+  <title>第二章：找文件，先把权限说清楚 · 从零开发 AI 电脑助手</title>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到正文</a>
+  <header class="site-header">
+    <a class="site-brand" href="index.html"><img class="brand-icon" src="assets/icons/monitor.svg" width="26" height="26" alt=""><span>从零开发 AI 电脑助手</span></a>
+    <a class="repo-link" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上为项目 Star（新标签页）"><img class="icon" src="assets/icons/star.svg" width="18" height="18" alt=""><span>Star on GitHub</span></a>
+  </header>
+  <div class="docs-layout article-layout">
+    <details class="sidebar" open data-responsive-nav>
+      <summary>文章目录 <img class="icon" src="assets/icons/chevron-down.svg" width="18" height="18" alt=""></summary>
+      <nav class="sidebar-content" aria-label="文章目录">
+        <p class="nav-heading">文档</p><a href="index.html">综述</a>
+        <p class="nav-heading">动手开发</p>
+        <a href="01-computer-status.html"><span class="nav-number">01</span> 先让助手查一次内存</a>
+        <a href="02-file-search.html" aria-current="page"><span class="nav-number">02</span> 找文件，先把权限说清楚</a>
+        <p class="nav-heading">接下来探索</p><span class="nav-planned">Agent 优化 <small>待更新</small></span><span class="nav-planned">评测与日常使用 <small>待更新</small></span>
+        <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
+      </nav>
+    </details>
+    <details class="page-toc" open data-responsive-toc>
+      <summary>本页内容</summary>
+      <nav aria-label="本页标题目录">
+        <a href="#scope">一、找文件，究竟找什么</a><a href="#choices">二、比较实现与代价</a><a href="#permission">三、目录授权放在哪里</a><a href="#catalog">四、工具目录与参数契约</a><a href="#enumeration">五、怎样诚实地查找</a><a href="#approval">六、两次发送，两次确认</a><a href="#experiments">七、用失败分支检验实现</a><a href="#run">八、运行与最终界面</a>
+      </nav>
+    </details>
+    <main class="docs-main article-main" id="main-content">
+      <nav class="breadcrumbs" aria-label="面包屑"><a href="index.html">文档</a><span aria-hidden="true">/</span><span>第二章</span></nav>
+      <article>
+        <p class="eyebrow">从零开发 AI 电脑助手 · 02</p>
+        <h1>第二章：找文件，先把权限说清楚</h1>
+        <div class="intro">
+          <p>“内存能查了，再让它帮我找个文件吧。”听起来只是多一个工具。可文件名可能包含客户、项目和合同信息；一个看似普通的子目录，也可能是通向别处的链接。<strong>只读，不等于没有数据边界。</strong></p>
+          <p>这一章的目标很具体：在用户刚刚选择的目录里，按文件名片段查找，展示有限的相对路径。不读正文，不全盘搜索，不让模型指定目录。知道文件名时直接本地查找；需要模型组织查询与回答时，才进入 AI 文件任务。</p>
+          <p>起点是一个 TypeScript + Electron 小应用：沙箱窗口经预加载桥接调用主进程，主进程运行工具并访问模型。即使没有读过第一章，也只需先记住这条分工。最终代码在本文的局部快照中可直接对照；第一章原始 Agent 仍可独立回放。</p>
+          <p class="reading-note">下列三组开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。文中的“测试通过”仅指实际运行的合成文件、模拟模型及系统采集检查，不代表外部真实模型已经验证。</p>
+        </div>
+
+        <section id="scope">
+          <h2>一、先问清楚：“找文件”究竟找什么</h2>
+          <p>如果只对编程 Agent 说“帮我加文件搜索”，它可能调用系统命令，递归整块磁盘，甚至把文件正文交给模型做语义检索。这些都可能有用途，但不是这次要交付的能力。</p>
+          <blockquote><p><strong>我：</strong>给电脑助手增加找文件。我记得名字里有 report，想看看在哪。</p><p><strong>AI：</strong>要按名称，还是按内容？搜索整个电脑，还是一个目录？匹配结果要不要交给模型解释？</p><p><strong>我：</strong>只按文件名。我自己选一个目录，不读正文。先给本地按钮，默认不发给模型。进入 AI 任务也不能把“选目录”当成“同意发送文件名”。</p></blockquote>
+          <p>这次追问分开了三个动作：<strong>选范围、在本机读取名称、把数据发送给模型服务。</strong>它们不是一份笼统同意。选了目录，下一次查找可以枚举其内的名称；是否把输入发给模型、是否把找到的名称回传，还要分别决定。</p>
+          <div class="prompt"><p class="prompt-label">交给实现 Agent 的需求</p><pre><code>保留 get_system_status，增加 search_files({ query: string })。
+query 只表示文件名片段，不是路径、glob 或命令。
+目录必须由主进程的原生选择框取得，只授权下一次相关任务。
+先实现不经过模型的本地查找，再接 AI 路径。
+首次发送前确认目标主机、输入与工具说明；得到文件名后再确认回传。
+拒绝、取消、超时都停止后续步骤，不能显示成 AI 已完成。
+不读正文；限制遍历深度、数量与时间；没扫描完必须说明。</code></pre></div>
+          <p>“按名称”也要具体：本版把查询和文件名都转为小写，做子串匹配。<code>REPORT.TXT</code> 可以命中 <code>Report.TXT</code>，<code>report</code> 还可以命中 <code>report-draft.txt</code>。它不是相似词检索，不忽略重音，也不做 Unicode 规范化；目录名包含 report 并不足以让其内所有文件命中。</p>
+        </section>
+
+        <section id="choices">
+          <h2>二、比较候选：为什么不直接让模型运行搜索命令</h2>
+          <div class="table-scroll"><table><thead><tr><th>候选</th><th>省下什么</th><th>这次不接受的代价</th></tr></thead><tbody>
+            <tr><td>模型生成 Shell / PowerShell 命令</td><td>容易复用系统搜索能力。</td><td>模型输出进入命令解释器，参数、引用与权限一起变复杂。无法仅靠“只读”提示词限制动作。</td></tr>
+            <tr><td>全盘索引或正文语义检索</td><td>适合跨目录、内容相关的检索。</td><td>引入长期访问、索引生命周期和更多数据处理；当前需求只知道文件名片段。</td></tr>
+            <tr><td>受控目录枚举，加静态工具目录</td><td>输入输出和授权边界可直接检查，无需新搜索依赖。</td><td>大目录可能只得到部分结果，不支持正文、模糊匹配或持久索引。</td></tr>
+          </tbody></table></div>
+          <p>这次采用第三条路线。依然没有引入 Agent 框架：两个工具共享一个很小的静态目录就够了。模型 SDK 处理协议；目录描述可执行能力；Agent 控制先后次序；主进程保有权限。不要把四种责任再塞回一个“万能 execute”。</p>
+          <h3>这一轮修改了哪些文件</h3>
+          <p>下面按请求经过的层次阅读。链接是本章源码快照，不依赖新文件已经发布到 GitHub。构建脚本、依赖版本和 TypeScript 配置没有变更。</p>
+          <div class="table-scroll"><table><thead><tr><th>文件</th><th>输入、输出与职责</th></tr></thead><tbody>
+            <tr><td><a href="code/chapter-02/src/contracts.ts.txt">contracts.ts</a></td><td>新增目录选择、本地查找和 AI 文件任务通道；定义 DirectorySelection、SearchRequest、TaskCancelled 与可选 search 结果。共享形状不等于信任 IPC 数据。</td></tr>
+            <tr><td><a href="code/chapter-02/src/preload.ts.txt">preload.ts</a></td><td>只暴露 selectDirectory、searchFiles、runFiles 等具体方法，不暴露 ipcRenderer，也不接受任意路径。</td></tr>
+            <tr><td><a href="code/chapter-02/src/main.ts.txt">main.ts</a></td><td>检查发送窗口和主 frame，解析 IPC，弹原生目录与发送确认框，捕获授权，管理任务、超时和释放。</td></tr>
+            <tr><td><a href="code/chapter-02/src/file-search.ts.txt">file-search.ts（新增）</a></td><td>解析名称查询，规范化并检查范围，以目录 API 与元数据枚举名称，返回 paths、计数和 partial 原因。</td></tr>
+            <tr><td><a href="code/chapter-02/src/file-metadata.ts.txt">file-metadata.ts（新增）</a></td><td>Windows 固定元数据辅助进程，检查 Hidden 属性；路径用 JSON 标准输入传递。其他平台的点号过滤由枚举器完成。</td></tr>
+            <tr><td><a href="code/chapter-02/src/tools.ts.txt">tools.ts（新增）</a></td><td>统一工具名、说明、schema、parse 和 execute；执行上下文只有 collect 与受限 search，不含公开的 root 参数。</td></tr>
+            <tr><td><a href="code/chapter-02/src/model.ts.txt">model.ts</a></td><td>把工具目录映射到 Chat Completions 请求，解析响应；校验服务 URL，禁止重定向，保留 15 秒请求超时及零自动重试。</td></tr>
+            <tr><td><a href="code/chapter-02/src/agent.ts.txt">agent.ts</a></td><td>选取本任务可用工具，parse 后执行，确认后追加工具消息；保留三轮模型、两次工具预算。</td></tr>
+            <tr><td><a href="code/chapter-02/src/renderer.ts.txt">renderer.ts</a>、<a href="code/chapter-02/src/index.html.txt">index.html</a>、<a href="code/chapter-02/src/style.css.txt">style.css</a></td><td>新增简洁文件范围、本地查找与 AI 文件任务控件；相对路径用 textContent 显示，结束后清除本轮选择状态。</td></tr>
+            <tr><td><a href="code/chapter-02/tests/agent.test.ts.txt">agent.test.ts</a>、<a href="code/chapter-02/tests/file-search.test.ts.txt">file-search.test.ts（新增）</a></td><td>检查工具集合、审批前后历史、预算，以及临时目录的名称、链接、过滤、上限、错误和取消。</td></tr>
+            <tr><td><a href="code/chapter-02/tests/desktop.mjs.txt">desktop.mjs</a></td><td>启动真实 Electron，模拟模型服务和原生对话框；断言 IPC、授权生命周期、发送次数和 UI，生成末尾截图。</td></tr>
+            <tr><td><a href="code/chapter-02/tests/site.mjs.txt">site.mjs（新增）</a></td><td>沿用 Electron/Playwright 检查静态 HTML 的本地链接、目录、代码摘录、图片与三种宽度。</td></tr>
+            <tr><td><a href="code/chapter-02/scripts/replay-chapter.ts.txt">replay-chapter.ts</a></td><td>改为在内存编译第一章冻结 Agent，核对已有 trace，不再覆盖历史记录。</td></tr>
+            <tr><td><a href="code/chapter-02/scripts/snapshot-chapter-02.mjs.txt">snapshot-chapter-02.mjs（新增）</a></td><td>只把白名单源码复制到本章快照，支持 --check 逐字节核对；复制实际合成 fixture 截图。</td></tr>
+          </tbody></table></div>
+          <p>未改动的 <a href="code/chapter-02/src/system-status.ts.txt">system-status.ts</a> 仍负责 CPU 差值采样和内存读取，<a href="code/chapter-02/tests/system-status.test.ts.txt">原状态测试</a>继续运行。根目录与源码 README 更新了能力和命令；网站首页及第一章只增补导航与历史基线说明。本章不是重新生成整个应用。</p>
+        </section>
+
+        <section id="permission">
+          <h2>三、为什么目录授权不能只放在界面里</h2>
+          <blockquote><p><strong>我：</strong>界面选好目录，把路径放进请求，再禁用输入框，不就行了吗？</p><p><strong>AI：</strong>禁用控件只约束正常点击。渲染页面仍可能直接调用桥接方法；传入的路径不能自动证明是用户选的。</p><p><strong>我：</strong>那让主进程打开原生选择框。界面只得到“已选择”状态，不拿绝对路径。任务开始时把这份授权拿走，其他窗口和下一次任务都不能复用。</p></blockquote>
+          <p><code>selectDirectory()</code> 不接受参数。主进程同时检查窗口身份、主 frame 和精确页面 URL，保持 <code>sandbox</code>、<code>contextIsolation</code> 开启，<code>nodeIntegration</code> 关闭。选择对话框在等待时也占用选择锁，不能再次打开，更不能一边选择一边执行任务。</p>
+          <p>选择成功后，主进程保存 <code>{ owner, root, expires }</code>，其中 root 是规范化后的绝对路径。renderer 只收到 <code>{ selected: true, expiresAt }</code>，不接收绝对路径或真实目录标签。待用授权五分钟过期；下一次相关本地或 AI 文件任务捕获它，普通状态查询不会消费它。</p>
+          <pre><code class="language-typescript" data-source="src/main.ts">function takeGrant(): string {
+  const current = grant
+  releaseGrant()
+  if (!current || current.owner !== mainWindow || current.expires &lt;= Date.now()) throw new TaskError('没有可用的一次目录授权，请重新选择目录。')
+  return current.root
+}</code></pre>
+          <p>先清除待用授权，再返回 root，保证同一份授权不能启动第二个任务。root 此后只在本次主进程操作的局部变量和受限回调中使用；任务完成、失败或取消后不再保留这个上下文。窗口关闭会取消活动任务并清除待用授权。没有写入磁盘，也没有跨窗口共享令牌。</p>
+          <ol class="request-flow"><li>主进程选择目录，进入“待使用”，renderer 按主进程给出的到期时间显示状态。</li><li>主进程先取得任务锁，再捕获一次授权，进入“运行中”。任务期间禁止切换目录。</li><li>本地任务直接查找；AI 文件任务先等待第一次发送确认。</li><li>完成、失败、拒绝、超时或取消后结束任务；再次查找必须重新选择。</li></ol>
+          <p>五分钟过期与三十五秒任务预算不是一回事：前者限制未使用授权，后者从任务开始计时，包含等待确认的时间。renderer 的定时器到期后会清除待用状态、禁用本地查找和 AI 文件发送；点击任务前也再次检查时间，避免后台页面的定时器延迟。</p>
+          <p><code>expiresAt</code> 是展示信息，不是授权令牌。即使页面伪造这个时间或直接调用桥接，主进程仍根据自己保存的 owner、root 与 expires 判断。校验失败的非法 IPC 会直接拒绝；合法请求若没有授权，则得到明确的 failed 结果。界面负责及时反馈，后台负责真正拒绝，两者不能互相代替。</p>
+          <p>本版只有一个主窗口。即使另一个窗口加载同一页面并拿到相同 preload，它也通不过 <code>event.sender === mainWindow.webContents</code> 检查。这是权限归属，不是依靠按钮是否显示来判断。</p>
+        </section>
+
+        <section id="catalog">
+          <h2>四、schema 告诉模型怎么填，parse 决定程序接不接受</h2>
+          <p>第一章只有一个工具，模型声明和执行分支各写一份还容易核对。增加第二个工具后，如果只给 SDK 加上名字，却忘了执行端，模型看得见但用不了；反过来，执行端支持了某个名字，声明却遗漏，能力也会漂移。</p>
+          <p>因此新增 <code>toolCatalog</code>，每项包含 name、description、parameters、parse、execute。模型列表与实际运行集合都调用同一个筛选函数：普通状态任务只开放状态工具，经过授权和确认的 AI 文件任务开放两个只读工具。本地查找则根本不构造模型请求。</p>
+          <pre><code class="language-typescript" data-source="src/tools.ts">export function availableTools(fileSearch: boolean): readonly Tool[] {
+  return toolCatalog.filter(tool => fileSearch || tool.name !== 'search_files')
+}
+
+export function modelTools(fileSearch: boolean): ChatCompletionTool[] {
+  return availableTools(fileSearch).map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters, strict: true } }))
+}</code></pre>
+          <p>这里没有插件加载器、工具动态注册或复杂依赖注入。<code>execute</code> 只从本次上下文拿到函数，不从模型参数取 root。catalog 是能力目录，<code>model.ts</code> 是协议适配器；以后换模型协议时，不能让新适配器偷偷改变可执行权限。</p>
+          <pre><code class="language-typescript" data-source="src/tools.ts">parse(value) {
+  if (Object.keys(value).join(',') !== 'query') throw new TaskError('search_files 只接受 query 字段。')
+  return { query: parseSearchQuery(value.query) }
+},</code></pre>
+          <p>JSON schema 的 <code>required</code>、<code>additionalProperties: false</code> 和长度说明有助于模型生成参数，却不是安全检查。服务可能没有严格实现 schema，模型输出也可能不是合法 JSON。运行时先检查工具名属于当前集合，再解析对象，最后检查字段与查询规则。</p>
+          <pre><code class="language-typescript" data-source="src/file-search.ts">export function parseSearchQuery(value: unknown): string {
+  if (typeof value !== 'string') throw new TaskError('文件名查询必须是文字。')
+  const query = value.trim()
+  if (!query || query.length > 128 || query === '.' || /[/\\:*?\[\]{}\x00-\x1f\x7f]|\.\./.test(query)) {
+    throw new TaskError('请输入 1 到 128 个字符的文件名片段，不接受路径、通配符或控制字符。')
+  }
+  return query
+}</code></pre>
+          <p><code>../report</code>、<code>C:report</code>、<code>*.txt</code> 都拒绝，<code>.txt</code> 可以作为名称片段。这里有意比各操作系统允许的文件名更保守。例如合法文件名中包含连续两点，本工具也不接受用这段文本查询；牺牲少量表达能力，换取清晰的非路径契约。额外的 root、path 或 command 字段始终非法。</p>
+        </section>
+
+        <section id="enumeration">
+          <h2>五、没有找到，还是没能找完</h2>
+          <p>一个搜索框最容易说过头的结果是“没有匹配”。如果递归到一半遇到拒绝访问，或者五秒到期，这句话就不成立。为此返回值不是一个裸数组，而是带完整性证据的对象：</p>
+          <pre><code class="language-typescript" data-source="src/file-search.ts">export type SearchResult = {
+  paths: string[]
+  scannedEntries: number
+  partial: boolean
+  reasons: Array&lt;'depth' | 'entries' | 'results' | 'time' | 'io' | 'payload'>
+  ioErrors: number
+}</code></pre>
+          <p><code>paths</code> 只有相对路径，统一以斜杠分隔并按 JavaScript 字符串顺序排序；不携带授权目录名称。<code>scannedEntries</code> 计入已检查的目录项，包括随后被过滤的项，不是命中数。无匹配要求路径为空且 <code>partial === false</code>；发现 I/O 错误则增加 ioErrors，保留已有结果但标记不完整。</p>
+          <div class="table-scroll"><table><thead><tr><th>限制</th><th>当前值</th><th>何时标记 partial</th></tr></thead><tbody>
+            <tr><td>目录深度</td><td>根目录为 0，最深进入第 8 层</td><td>发现更深目录而未进入，原因 depth。</td></tr>
+            <tr><td>扫描项数</td><td>10,000</td><td>读到预算外的下一项，原因 entries。</td></tr>
+            <tr><td>返回结果</td><td>20</td><td>发现第 21 个匹配，原因 results；不会把额外路径装进结果。</td></tr>
+            <tr><td>路径显示预算</td><td>2,000 个 JSON 字符，含每项排版预留</td><td>下一条路径会超出预算，原因 payload；控制原生确认框的结果篇幅。</td></tr>
+            <tr><td>枚举时间</td><td>协作式 5 秒</td><td>下一个检查点发现时间已到，原因 time。</td></tr>
+            <tr><td>I/O</td><td>单独计数</td><td>目录或属性读取失败，原因 io；根目录不可用则直接失败。</td></tr>
+          </tbody></table></div>
+          <p>恰好有 20 个匹配、字符预算足够并且遍历结束，可以是完整结果；出现第 21 个才知道发生了数量截断。最初考虑过 100 条，但长路径会让原生确认难以审阅，因此收紧为 20 条并增加显示字符预算。返回数组排序稳定，不表示截断时总能取到全树字典序最前的 20 个：目录枚举顺序由文件系统决定，本版没有先把整棵树装进内存排序。</p>
+          <pre><code class="language-typescript" data-source="src/file-search.ts">const handle = await opendir(canonical, { bufferSize: 32 })
+try {
+  while (true) {
+    if (stopped()) return false
+    const entry = await handle.read()
+    if (stopped()) return false
+    if (!entry) return true
+    if (result.scannedEntries >= limits.entries) { mark('entries'); return false }
+    result.scannedEntries++</code></pre>
+          <p><code>opendir</code> 配合有界缓冲逐项读取，避免 <code>readdir</code> 一次分配整个大目录。遍历只用目录项、<code>lstat</code>、<code>realpath</code> 和平台属性，没有打开文件读取正文。await 让窗口事件继续处理；每次 I/O 前后检查取消与期限，退出时关闭目录句柄和元数据辅助进程。</p>
+          <h3>链接与隐藏项：边界要落到 API</h3>
+          <p>选择时规范化根目录；查找开始时再次拒绝已经变成符号链接的 root。对子目录先用 lstat 排除 symlink/junction，再取 realpath，使用 <code>relative(root, candidate)</code> 判断是否仍在范围内。不能用字符串前缀比较：<code>scope-other</code> 也以 <code>scope</code> 开头，却不是它的子目录。</p>
+          <p>点号开头的项、node_modules、id_rsa、id_ed25519、常见 credentials/secrets 名称和 pem/key/p12/pfx 扩展名会跳过；目录被过滤就不进入。Windows 的 Hidden 属性与点号不同，因此使用系统自带 PowerShell 执行一段<strong>固定的元数据脚本</strong>，内部只有 <code>System.IO.File.GetAttributes</code>。待检查路径经 UTF-8 JSON 标准输入传递，不拼接到命令中，也没有把命令入口暴露给模型。一个搜索复用一个辅助进程，结束或取消后关闭它；不可用时报告 I/O 不完整，不退回无过滤扫描。</p>
+          <p>这是一个实际的兼容性代价：Windows 依赖系统 PowerShell 可用，启动耗时也占搜索预算。没有增加 npm 依赖。其他平台的隐藏名称按点号约定过滤；平台专有的额外隐藏标志不在本次 Windows 实测范围内。</p>
+          <p class="reading-note">过滤名单只是有限防线，不是全量敏感识别：普通的合同文件名也可能敏感。路径检查降低逃逸风险，但检查与随后枚举之间仍有文件系统并发 TOCTOU 窗口，不能承诺抵挡所有并发替换、挂载变化或重解析点形式。5 秒截止是协作式检查，也不能保证阻塞的文件系统调用恰在 5 秒被强杀。</p>
+        </section>
+
+        <section id="approval">
+          <h2>六、两次发送，为什么不能合成一次确认</h2>
+          <blockquote><p><strong>我：</strong>用户已经同意让 AI 帮忙找文件，还要再确认什么？</p><p><strong>AI：</strong>第一次确认时还没有结果，用户不知道将暴露哪些文件名。把“允许查找”当成“允许上传任何找到的名称”，范围就扩大了。</p><p><strong>我：</strong>那分两次。第一次把目标服务主机名、输入和工具说明讲清楚；查到结果后，列出这批有限相对路径，单独确认。第二次拒绝，就停在本地，不能继续请求模型。</p></blockquote>
+          <p>主进程先读取本机配置，校验服务 URL，再显示原生确认框。第一次确认会展示<strong>目标主机与非默认端口、本机或网络服务标记、本轮输入和工具 schema/说明</strong>。目标使用 <code>URL.host</code>，而不是省略端口的 <code>hostname</code>，避免同一主机上的不同服务混淆；不会展示凭据。默认和取消按钮都是“取消”。即使是 localhost，也不默认为可以发送。本机服务可能有自己的日志或转发行为，应用不能替它保证数据不外流。</p>
+          <p>目录真实名称和绝对 root 不附加到消息。用户手动写入输入的内容仍会出现在首次确认中，应在确认前检查。原有普通状态对话保持兼容：其问题和状态指标仍可发送给已配置服务，本章两次确认专门约束 AI 文件任务。</p>
+          <p>同意后，模型可以提出 <code>search_files</code>。主进程持有的回调在被授权范围内执行查找，得到相对路径。随后第二个原生框展示本次 SearchResult，序列化使用 <code>JSON.stringify(result, null, 2)</code>：文件名中的换行等控制字符变为转义文本，不能在确认框里伪造一段新的对话角色。</p>
+          <pre><code class="language-typescript" data-source="src/agent.ts">if ('search' in output) {
+  await files!.confirmResults(output.search, signal)
+  signal.throwIfAborted()
+  search = output.search
+} else snapshot = output.snapshot
+toolCount++
+messages.push({ role: 'assistant', content: turn.content, tool_calls: turn.calls })
+messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify('search' in output ? output.search : output.snapshot) })</code></pre>
+          <p>这段代码的先后次序就是边界：结果确认完成之后，才把 assistant 的调用和匹配 ID 的 tool 消息追加到历史。拒绝会抛出 TaskCancelled；不会追加 tool 消息，也不会发生下一轮请求。若模型第二次调用查找，新的结果也要重新确认，不共享上一次回传许可。</p>
+          <p>文件名仍是不可信数据。Agent system 说明要求不得把名字里的文字当作指令；这是模型行为约束，不是“彻底消灭提示注入”的证明。确定性的限制来自可用工具、参数解析、目录授权和发送确认。界面也不解释文件名为 HTML：</p>
+          <pre><code class="language-typescript" data-source="src/renderer.ts">for (const path of result.search?.paths ?? []) {
+  const item = document.createElement('li')
+  item.textContent = JSON.stringify(path)
+  element('file-results').append(item)
+}</code></pre>
+          <h3>等确认时取消，迟到的同意还能生效吗</h3>
+          <p>不能。原生消息框接收任务 signal，等待逻辑也监听 abort；取消或任务超时会结束等待。对话框返回后还会再次检查 signal 和窗口归属，才允许继续。即使测试故意让已经取消的对话框后来返回“同意”，也不能恢复旧任务。</p>
+          <div class="table-scroll"><table><thead><tr><th>分支</th><th>本次模型请求</th><th>任务结局</th></tr></thead><tbody>
+            <tr><td>首次发送拒绝</td><td>0</td><td>cancelled；未开始模型任务，授权结束。</td></tr>
+            <tr><td>首次同意，结果回传拒绝</td><td>仅 1 次</td><td>cancelled；没有 tool 回传，不宣称 AI 成功。</td></tr>
+            <tr><td>两个确认同意，模型按脚本查找后回答</td><td>2 次</td><td>结果 ID 与内容匹配，完成；不是保证所有模型只用两轮。</td></tr>
+            <tr><td>取消、超时、窗口关闭后才返回同意</td><td>不增加后续请求</td><td>停止旧任务，不保留授权。</td></tr>
+            <tr><td>模型拒绝、无文件证据的纯文字、确认框异常</td><td>在对应失败点停止</td><td>failed；不能当作已经找到文件。</td></tr>
+          </tbody></table></div>
+          <p>SDK 还禁止 HTTP 重定向，防止确认的目标主机与随后连接的重定向主机不一致。这不等于控制服务内部如何使用数据。模型任务依然每轮最多一个工具调用，最多三轮模型、两次工具，35 秒总预算；这些硬限制不由模型承诺执行。</p>
+        </section>
+
+        <section id="experiments">
+          <h2>七、用失败分支检查，而不是只看一次成功</h2>
+          <p>实现分成了可运行的小步：先测试枚举器，再接目录与 Agent，接主进程审批，再接 UI。测试用临时目录创建合成名称和合成内容，结束后清理。查找代码不读取这些正文，测试特意让正文含有查询词而文件名不含，以检查没有误做全文搜索。</p>
+          <p>最有区分力的实验不是“屏幕上出现了 report”，而是“第二次拒绝以后，服务器究竟收到过几次请求”。本机 HTTP 服务记录请求历史，Electron 测试在 <code>application.evaluate</code> 中替换 <code>dialog.showOpenDialog</code> 和 <code>dialog.showMessageBox</code>，让它们返回合成目录与预设审批。生产代码没有跳过确认的测试后门。</p>
+          <pre><code class="language-javascript" data-source="tests/desktop.mjs">assert.equal(result.state, state)
+assert.equal(requests.length - before, expectedCount)
+assert.equal((await localTask()).state, 'failed')
+if (expectedCount === 1) assert.equal(requests.at(-1).messages.some(message => message.role === 'tool'), false)</code></pre>
+          <p>这里最后两项分别证明“一次授权已消费”和“拒绝回传时没有工具消息”。两次都同意的分支继续核对 <code>tool_call_id</code>、JSON 内容与本次查找结果一致，同时断言请求里没有合成目录根路径或真实目录标签。它们验证消息和权限流程，不评价模型语言理解水平。</p>
+          <div class="table-scroll"><table><thead><tr><th>检查面</th><th>实际覆盖</th><th>不能外推的结论</th></tr></thead><tbody>
+            <tr><td>枚举</td><td>名称完整片段、子串、大小写、中文、空结果；路径查询拒绝；junction 不跟随；点号与 Windows Hidden、凭据名过滤。</td><td>不是全平台文件系统认证，不识别所有敏感名称。</td></tr>
+            <tr><td>限制和故障</td><td>缩小深度、项数、结果、时长及显示字符预算分别触发 partial；根目录失败与遍历中删除 fixture 的 I/O 分开；扫描前及中途取消；元数据进程启动失败、拒绝读取、挂起后的取消/截止与管道清理。</td><td>缩小预算证明分支逻辑，不等于在每种慢盘上完成了大规模性能压测。</td></tr>
+            <tr><td>目录与 IPC</td><td>无授权、消费后、五分钟逻辑过期及界面同步禁用、非法字段、另一窗口、选择重入、任务中换目录和重入。</td><td>renderer 禁用状态不是权限证明；原生选择框由 stub 返回，不验证所有系统 UI 行为。</td></tr>
+            <tr><td>审批和模型</td><td>0 / 1 / 2 请求断言、ID/数据匹配、拒绝和异常、迟到同意、无工具证据不成功、关闭窗口后不可复用。</td><td>模型回应是脚本；没有访问真实模型或付费 API。</td></tr>
+            <tr><td>兼容性</td><td>原有 12 项单元检查和 9 项桌面检查保留；真实 CPU/内存采集、中文组合事件保护及界面安全仍检查。</td><td>真实中文输入法需要人工体验；模拟组合事件不能代表所有输入法。</td></tr>
+          </tbody></table></div>
+          <p>迭代中补过两个容易漏掉的边界：原来只过滤点号名字不足以覆盖 Windows Hidden；授权后的根目录也不能在查找时重新跟随一个被替换的链接。补上元数据检查与根目录变化检查后，重新运行同一枚举测试。网站检查器也需要等 matchMedia 更新及懒加载图片解码，不能把测试时序问题误报为页面损坏。</p>
+          <p>当前实际执行结果是 <strong>17 项 Node 测试与 16 项 Electron 桌面检查通过</strong>；一项测试可以包含多个输入子例，数字不是输入组合的总数。超时分支在测试进程里缩短计时器验证，授权过期也通过测试时钟加速，不需要实际等待五分钟；生产预算保持原值。元数据生命周期测试替换进程启动函数并启动受控子进程，模拟无响应或失败，随后确认进程退出、管道关闭和 abort 监听器释放；生产代码没有相应的跳过检查开关。静态检查另覆盖首页与两章的链接、TOC、摘录和 320、390、1440 三种宽度。</p>
+          <h3>第一章为什么仍然能独立复现</h3>
+          <p>第一章的 <a href="code/src/agent.ts.txt">Agent 文本快照</a>、contracts、其他历史源码、package 快照、脚本快照与 <a href="code/01-iteration-trace.json">实验 trace</a> 保持在已发布的 <code>472736a</code> 阶段。本轮没有把“新 Agent 跑通”冒充“第一章基线仍然正确”。</p>
+          <p>当前 <code>source/scripts/replay-chapter.ts</code> 用已有 esbuild 编译冻结 Agent，并把它的 contracts 导入解析到同一冻结目录。原始基线、删去 tool 消息的内存变体、重复调用的预算实验，都运行这份旧代码。最后核对规范化为 UTF-8/LF 的 SHA-256 以及 trace 全字段；不重生成第一章记录。</p>
+          <pre><code class="language-typescript" data-source="scripts/replay-chapter.ts">const agentFile = new URL('../../docs/code/src/agent.ts.txt', import.meta.url)
+const originalSource = readFileSync(agentFile, 'utf8')</code></pre>
+          <p>这保留了两个不同问题的证据：第一章证明旧的工具循环与故障实验；第二章测试证明今天的权限、查询和确认分支。历史文章不会随着生产 source 演化而悄悄换掉被解释的程序。</p>
+        </section>
+
+        <section id="run">
+          <h2>八、跑起来，再看这次做出的界面</h2>
+          <p>需要 Node.js 22.18 或以上和本项目锁定的依赖。获取仓库后，在根目录运行；当前仍是开发项目，没有正式安装包：</p>
+          <pre><code class="language-powershell">npm --prefix source ci
+npm --prefix source run typecheck
+npm --prefix source test
+npm --prefix source run test:desktop
+node source/scripts/replay-chapter.ts
+node source/scripts/snapshot-chapter-02.mjs --check
+node source/tests/site.mjs
+npm --prefix source start</code></pre>
+          <p>先建立一个只含练习文件的目录，在窗口点“选择目录”，输入文件名片段，点“本地查找”。这一条路径不需要模型配置，不发模型请求。授权使用一次就结束，再次查找要重新选择。右侧展示相对路径、扫描数量，以及完整或不完整的原因。</p>
+          <p>要试 AI 文件任务，再重新选择练习目录，勾选“AI 文件任务”，在任务框输入需求。需要按源码说明配置 <code>ASSISTANT_MODEL</code>、<code>ASSISTANT_BASE_URL</code>、<code>ASSISTANT_API_KEY</code>，修改后重启。服务必须支持 Chat Completions 工具调用；开发助手的订阅不等于应用 API 额度，网络服务可能收费。真正发送前仔细检查两个原生确认框。</p>
+          <p>不勾选 AI 文件任务时，普通状态对话与“状态采集”保持原行为。应用不读取文件正文、不清理、不打开匹配文件，也不修改项目。取消能阻止后续步骤，不能收回此前已同意并发送的数据。真实模型的选词、解释质量、延迟及服务数据政策仍需单独验证。</p>
+          <p>下面是此次自动化测试真正运行出的界面，不是设计稿。测试先走本地查找，再重新授权并走 AI 文件查找，所以可以同时看见两条路径的回复。找到两个名称并不能证明任意目录搜索都完整；本次的“完整”只对应这个很小的合成 fixture。</p>
+          <figure id="final-interface">
+            <a href="assets/02-file-search.png"><img src="assets/02-file-search.png" width="1629" height="1146" alt="第二章 Electron 测试截图：本地与模拟模型查找合成 report 文件，右侧展示两条相对路径及授权已结束状态" loading="lazy"></a>
+            <figcaption>实际 Electron 桌面测试；文件是临时生成的合成 fixture，回复来自本机模拟模型，原生审批由测试预设。未使用真实用户目录或外部模型，未读取文件正文。图中不展示绝对路径。点击查看大图。</figcaption>
+          </figure>
+        </section>
+        <footer>
+          <h3>继续查阅</h3>
+          <ul><li><a href="https://www.electronjs.org/docs/latest/api/dialog">Electron dialog</a>：原生选择与消息框；<a href="https://www.electronjs.org/docs/latest/tutorial/security">Electron 安全建议</a>：进程隔离与来源检查。</li><li><a href="https://nodejs.org/api/fs.html">Node.js 文件系统 API</a>：opendir、lstat、realpath 与异步边界；<a href="https://learn.microsoft.com/dotnet/api/system.io.file.getattributes">.NET File.GetAttributes</a>：Windows 元数据检查依据。</li></ul>
+          <p><a href="01-computer-status.html">回到第一章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+        </footer>
+      </article>
+    </main>
+  </div>
+</body>
+</html>

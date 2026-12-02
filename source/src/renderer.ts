@@ -1,4 +1,4 @@
-import { createIcons, Activity, ArrowUp, Monitor, Square } from 'lucide'
+import { createIcons, Activity, ArrowUp, Monitor, Square, FolderOpen, Search } from 'lucide'
 import { MAX_INPUT_LENGTH } from './contracts.ts'
 import type { AssistantApi, SystemStatus, TaskResult } from './contracts.ts'
 
@@ -16,16 +16,40 @@ const inspect = element<HTMLButtonElement>('inspect')
 const cancel = element<HTMLButtonElement>('cancel')
 const messages = element('messages')
 const events = element('events')
+const chooseDirectory = element<HTMLButtonElement>('select-directory')
+const fileQuery = element<HTMLInputElement>('file-query')
+const localSearch = element<HTMLButtonElement>('search-local')
+const fileMode = element<HTMLInputElement>('file-mode')
 let activeTask: string | null = null
 let composing = false
+let choosing = false
+let selected = false
+let selectedUntil = 0
+let selectionTimer: ReturnType<typeof setTimeout> | undefined
 
-createIcons({ icons: { Activity, ArrowUp, Monitor, Square } })
+createIcons({ icons: { Activity, ArrowUp, Monitor, Square, FolderOpen, Search } })
+
+function clearSelection(): void {
+  selected = false
+  selectedUntil = 0
+  clearTimeout(selectionTimer)
+}
 
 function refreshInput(): void {
+  if (selected && Date.now() >= selectedUntil) {
+    clearSelection()
+    element('scope-state').textContent = '目录授权已过期，请重新选择目录'
+  }
   const text = input.value.trim()
   element('count').textContent = `${text.length} / ${MAX_INPUT_LENGTH}`
   element('input-error').textContent = text.length > MAX_INPUT_LENGTH ? '输入超过长度限制' : ''
-  send.disabled = Boolean(activeTask) || !text || text.length > MAX_INPUT_LENGTH
+  const busy = Boolean(activeTask) || choosing
+  send.disabled = busy || !text || text.length > MAX_INPUT_LENGTH || (fileMode.checked && !selected)
+  chooseDirectory.disabled = busy
+  localSearch.disabled = busy || !selected || !fileQuery.value.trim()
+  fileQuery.disabled = busy
+  fileMode.disabled = busy
+  inspect.disabled = busy
 }
 
 function appendMessage(role: 'user' | 'assistant' | 'error', text: string): void {
@@ -53,9 +77,13 @@ function showSnapshot(snapshot: SystemStatus, direct: boolean): void {
   element('snapshot').dataset.ready = 'true'
 }
 
-async function execute(direct: boolean): Promise<void> {
-  if (activeTask) return
-  const text = input.value.trim()
+async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
+  if (activeTask || choosing) return
+  refreshInput()
+  const direct = mode === 'status'
+  const files = mode === 'local' || (mode === 'model' && fileMode.checked)
+  const text = mode === 'local' ? fileQuery.value.trim() : input.value.trim()
+  if (files && !selected) return
   if (!direct && (!text || text.length > MAX_INPUT_LENGTH)) return
   const taskId = crypto.randomUUID()
   activeTask = taskId
@@ -67,21 +95,40 @@ async function execute(direct: boolean): Promise<void> {
   events.replaceChildren()
   element('snapshot').dataset.ready = 'false'
   element('sample-source').textContent = '等待本次任务采样'
+  if (files) {
+    clearSelection()
+    element('file-results').replaceChildren()
+    element('file-result-state').textContent = '查找中'
+    element('scope-state').textContent = '正在提交本次目录授权'
+  }
   appendMessage('user', direct ? '直接采集当前电脑状态' : text)
   refreshInput()
   try {
-    const result: TaskResult = direct ? await window.assistant.inspectSystem(taskId) : await window.assistant.run({ taskId, text })
+    const result: TaskResult = direct ? await window.assistant.inspectSystem(taskId) : mode === 'local' ? await window.assistant.searchFiles({ taskId, query: text }) : files ? await window.assistant.runFiles({ taskId, text }) : await window.assistant.run({ taskId, text })
     if (result.taskId !== activeTask) throw new Error('Task mismatch')
-    appendMessage(result.state === 'failed' ? 'error' : 'assistant', result.text)
+    appendMessage(result.state !== 'completed' ? 'error' : 'assistant', result.text)
     if (result.snapshot) showSnapshot(result.snapshot, direct)
     else element('sample-source').textContent = '本次任务未采集，数值如有显示则为上次结果'
+    if (files) {
+      element('file-result-state').textContent = result.search ? `${result.search.paths.length} 条结果 · 扫描 ${result.search.scannedEntries} 项${result.search.partial ? ` · 不完整：${result.search.reasons.join(', ')}` : ' · 完整'}${result.search.ioErrors ? ` · I/O 错误 ${result.search.ioErrors}` : ''}` : '本轮未完成文件查找'
+      for (const path of result.search?.paths ?? []) {
+        const item = document.createElement('li')
+        item.textContent = JSON.stringify(path)
+        element('file-results').append(item)
+      }
+    }
     element('state').textContent = result.state === 'completed' ? '已完成' : result.state === 'cancelled' ? '已取消' : '未完成'
-    if (!direct && result.state === 'completed') input.value = ''
+    if (mode === 'model' && result.state === 'completed') input.value = ''
   } catch {
     appendMessage('error', '任务请求失败，输入已保留。')
     element('state').textContent = '未完成'
     element('sample-source').textContent = '本次请求失败，数值如有显示则为上次结果'
+    if (files) element('file-result-state').textContent = '本轮查找失败'
   } finally {
+    if (files) {
+      clearSelection()
+      element('scope-state').textContent = '本轮授权已结束，请重新选择目录'
+    }
     activeTask = null
     input.disabled = false
     inspect.disabled = false
@@ -91,17 +138,36 @@ async function execute(direct: boolean): Promise<void> {
   }
 }
 
-element<HTMLFormElement>('composer').addEventListener('submit', event => { event.preventDefault(); void execute(false) })
+element<HTMLFormElement>('composer').addEventListener('submit', event => { event.preventDefault(); void execute('model') })
+element<HTMLFormElement>('file-search-form').addEventListener('submit', event => { event.preventDefault(); void execute('local') })
+fileQuery.addEventListener('input', refreshInput)
+fileMode.addEventListener('change', refreshInput)
+chooseDirectory.addEventListener('click', async () => {
+  if (activeTask || choosing) return
+  choosing = true
+  clearSelection()
+  refreshInput()
+  try {
+    const selection = await window.assistant.selectDirectory()
+    selected = selection.selected
+    if (selection.selected) {
+      selectedUntil = selection.expiresAt
+      selectionTimer = setTimeout(refreshInput, Math.max(0, selectedUntil - Date.now()))
+    }
+    element('scope-state').textContent = selected ? '已选择目录 · 一次使用 · 5 分钟内有效' : '未选择目录'
+  } catch { element('scope-state').textContent = '目录选择失败' }
+  finally { choosing = false; refreshInput() }
+})
 input.addEventListener('input', refreshInput)
 input.addEventListener('compositionstart', () => { composing = true })
 input.addEventListener('compositionend', () => { composing = false; refreshInput() })
 input.addEventListener('keydown', event => {
   if (event.ctrlKey && event.key === 'Enter' && !event.isComposing && !composing) {
     event.preventDefault()
-    void execute(false)
+    void execute('model')
   }
 })
-inspect.addEventListener('click', () => { void execute(true) })
+inspect.addEventListener('click', () => { void execute('status') })
 cancel.addEventListener('click', async () => {
   if (!activeTask) return
   cancel.disabled = true
@@ -115,3 +181,4 @@ const unsubscribe = window.assistant.onEvent(event => {
   events.append(item)
 })
 window.addEventListener('beforeunload', unsubscribe, { once: true })
+refreshInput()

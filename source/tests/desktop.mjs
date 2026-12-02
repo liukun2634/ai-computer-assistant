@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdirSync } from 'node:fs'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,17 +13,28 @@ const require = createRequire(import.meta.url)
 const artifacts = join(root, 'test-results')
 mkdirSync(artifacts, { recursive: true })
 const requests = []
+let scenario = 'status'
+const fixture = await mkdtemp(join(tmpdir(), 'assistant-desktop-'))
+const searchRoot = join(fixture, 'synthetic-scope')
+await mkdir(join(searchRoot, 'notes'), { recursive: true })
+await writeFile(join(searchRoot, 'report.txt'), 'synthetic data')
+await writeFile(join(searchRoot, 'notes', 'report-draft.txt'), 'synthetic data')
+await writeFile(join(searchRoot, '.env'), 'not a credential; synthetic fixture')
 const server = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   requests.push(body)
   const toolResult = body.messages.findLast(message => message.role === 'tool')
-  const message = toolResult
-    ? { role: 'assistant', content: '测试响应：已收到只读工具返回的真实数据。CPU 为短窗口采样，不能据此判断持续故障。' }
-    : { role: 'assistant', content: null, tool_calls: [{ id: 'call-desktop-fixture', type: 'function', function: { name: 'get_system_status', arguments: '{}' } }] }
+  const message = scenario === 'refusal'
+    ? { role: 'assistant', content: null, refusal: 'synthetic refusal' }
+    : scenario === 'text'
+      ? { role: 'assistant', content: 'synthetic answer without evidence' }
+      : toolResult
+        ? { role: 'assistant', content: scenario === 'search' ? '模拟模型：在本轮授权目录中找到两条 report 文件名。未读取文件正文。' : '测试响应：已收到只读工具返回的真实数据。CPU 为短窗口采样，不能据此判断持续故障。' }
+        : { role: 'assistant', content: null, tool_calls: [{ id: 'call-desktop-fixture', type: 'function', function: scenario === 'search' ? { name: 'search_files', arguments: '{"query":"report"}' } : { name: 'get_system_status', arguments: '{}' } }] }
   response.writeHead(200, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify({ id: 'completion-fixture', object: 'chat.completion', created: 0, model: 'local-fixture', choices: [{ index: 0, message, finish_reason: toolResult ? 'stop' : 'tool_calls' }] }))
+  response.end(JSON.stringify({ id: 'completion-fixture', object: 'chat.completion', created: 0, model: 'local-fixture', choices: [{ index: 0, message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] }))
 })
 await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
 const environment = { ...process.env, ASSISTANT_MODEL: 'local-fixture', ASSISTANT_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, ASSISTANT_API_KEY: 'local-test-only' }
@@ -32,12 +45,12 @@ function pass(label) { passed++; console.log(`PASS: ${label}`) }
 
 try {
   application = await electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env: environment })
-  const page = await application.firstWindow()
+  let page = await application.firstWindow()
   await page.waitForSelector('#task-input')
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   const bridge = await page.evaluate(() => ({ methods: Object.keys(window.assistant).sort(), node: typeof window.require }))
-  assert.deepEqual(bridge.methods, ['cancel', 'inspectSystem', 'onEvent', 'run'])
+  assert.deepEqual(bridge.methods, ['cancel', 'inspectSystem', 'onEvent', 'run', 'runFiles', 'searchFiles', 'selectDirectory'])
   assert.equal(bridge.node, 'undefined')
   const preferences = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences())
   assert.equal(preferences.contextIsolation, true)
@@ -118,6 +131,199 @@ try {
   pass('another renderer cannot invoke privileged handlers')
 
   await application.evaluate(() => { process.env.ASSISTANT_MODEL = 'local-fixture' })
+  async function dialogs(approvals = [], selection = 'accept') {
+    await application.evaluate(({ dialog }, options) => {
+      globalThis.confirmations = []
+      globalThis.dialogEntered = new Promise(resolveEntered => { globalThis.enterDialog = resolveEntered })
+      dialog.showOpenDialog = async () => {
+        if (options.selection === 'wait') {
+          globalThis.enterDialog()
+          return new Promise(resolveSelection => { globalThis.resolveSelection = resolveSelection })
+        }
+        return { canceled: options.selection === 'cancel', filePaths: [options.root] }
+      }
+      dialog.showMessageBox = async (_owner, message) => {
+        globalThis.confirmations.push({ message: message.message, detail: message.detail, defaultId: message.defaultId, cancelId: message.cancelId })
+        const response = options.approvals.shift()
+        if (response === 'throw') throw new Error('synthetic dialog failure')
+        if (response === 'wait') {
+          globalThis.enterDialog()
+          return new Promise(resolveApproval => { globalThis.resolveApproval = resolveApproval })
+        }
+        return { response: response ?? 0, checkboxChecked: false }
+      }
+    }, { root: searchRoot, approvals, selection })
+  }
+  async function select() {
+    const selection = await page.evaluate(() => window.assistant.selectDirectory())
+    assert.equal(selection.selected, true)
+    assert.deepEqual(Object.keys(selection).sort(), ['expiresAt', 'selected'])
+    assert.ok(selection.expiresAt > Date.now())
+  }
+  async function fileTask(taskId = 'file-test') {
+    return page.evaluate(id => window.assistant.runFiles({ taskId: id, text: '查找 report 文件名' }), taskId)
+  }
+  async function localTask() {
+    return page.evaluate(() => window.assistant.searchFiles({ taskId: 'local-file-test', query: 'report' }))
+  }
+  scenario = 'search'
+  const localStart = requests.length
+  assert.equal((await localTask()).state, 'failed')
+  await dialogs()
+  await select()
+  for (const request of [{ taskId: 'bad', query: '../report' }, { taskId: 'bad', query: 'report', root: 'forbidden' }, { taskId: 'bad', query: 7 }]) {
+    await assert.rejects(page.evaluate(value => window.assistant.searchFiles(value), request))
+  }
+  const localResult = await localTask()
+  assert.equal(localResult.state, 'completed')
+  assert.deepEqual(localResult.search.paths, ['notes/report-draft.txt', 'report.txt'])
+  assert.equal(JSON.stringify(localResult).includes(searchRoot), false)
+  assert.equal((await localTask()).state, 'failed')
+  assert.equal(requests.length, localStart)
+  await select()
+  const expired = await application.evaluate(async ({ BrowserWindow }) => {
+    const originalNow = Date.now
+    Date.now = () => originalNow() + 300_001
+    try { return await BrowserWindow.getAllWindows()[0].webContents.executeJavaScript("window.assistant.searchFiles({taskId:'expired',query:'report'})") }
+    finally { Date.now = originalNow }
+  })
+  assert.equal(expired.state, 'failed')
+  await page.reload()
+  await dialogs()
+  await page.locator('#file-query').fill('report')
+  await page.locator('#file-mode').check()
+  await page.locator('#task-input').fill('report')
+  await application.evaluate(() => {
+    globalThis.originalGrantNow = Date.now
+    Date.now = () => globalThis.originalGrantNow() - 299_700
+  })
+  try {
+    await page.locator('#select-directory').click()
+    await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已选择'))
+  } finally {
+    await application.evaluate(() => { Date.now = globalThis.originalGrantNow })
+  }
+  await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已过期'))
+  assert.equal(await page.locator('#search-local').isDisabled(), true)
+  assert.equal(await page.locator('#send').isDisabled(), true)
+  assert.equal((await localTask()).state, 'failed')
+  assert.equal(requests.length, localStart)
+  pass('local filename search: no model, no arbitrary path IPC, one-use and expired grants rejected')
+
+  const rogueFiles = await application.evaluate(async ({ BrowserWindow }) => {
+    const original = BrowserWindow.getAllWindows()[0]
+    const rogue = new BrowserWindow({ show: false, webPreferences: { preload: original.webContents.getLastWebPreferences().preload, contextIsolation: true, sandbox: true, nodeIntegration: false } })
+    try {
+      await rogue.loadURL('assistant://app/index.html')
+      const outcomes = []
+      for (const script of ["window.assistant.selectDirectory()", "window.assistant.searchFiles({taskId:'rogue',query:'report'})", "window.assistant.runFiles({taskId:'rogue',text:'report'})"]) {
+        try { await rogue.webContents.executeJavaScript(script); outcomes.push(false) } catch { outcomes.push(true) }
+      }
+      return outcomes
+    } finally { rogue.destroy() }
+  })
+  assert.deepEqual(rogueFiles, [true, true, true])
+  await dialogs([], 'wait')
+  await page.evaluate(() => { window.pendingSelection = window.assistant.selectDirectory() })
+  await application.evaluate(async () => { await globalThis.dialogEntered })
+  await assert.rejects(page.evaluate(() => window.assistant.selectDirectory()))
+  await assert.rejects(localTask())
+  await application.evaluate(() => globalThis.resolveSelection({ canceled: true, filePaths: [] }))
+  assert.deepEqual(await page.evaluate(() => window.pendingSelection), { selected: false })
+  pass('file IPC rejects other windows; native directory selection cannot reenter')
+
+  for (const [approvals, expectedCount, state] of [[[0], 0, 'cancelled'], [[1, 0], 1, 'cancelled'], [[1, 1], 2, 'completed'], [['throw'], 0, 'failed']]) {
+    const before = requests.length
+    await dialogs(approvals)
+    await select()
+    const result = await fileTask()
+    assert.equal(result.state, state)
+    assert.equal(requests.length - before, expectedCount)
+    assert.equal((await localTask()).state, 'failed')
+    if (expectedCount === 1) assert.equal(requests.at(-1).messages.some(message => message.role === 'tool'), false)
+    const confirmations = await application.evaluate(() => globalThis.confirmations)
+    for (const confirmation of confirmations) {
+      assert.equal(confirmation.defaultId, 0)
+      assert.equal(confirmation.cancelId, 0)
+      assert.ok(confirmation.message.includes(new URL(environment.ASSISTANT_BASE_URL).host))
+      assert.ok(confirmation.message.includes('本机服务'))
+      assert.equal(confirmation.detail.includes(searchRoot), false)
+      assert.equal(confirmation.detail.includes('synthetic-scope'), false)
+    }
+    if (state === 'completed') {
+      const history = requests.at(-1).messages
+      assert.equal(history.at(-1).tool_call_id, history.at(-2).tool_calls[0].id)
+      assert.deepEqual(JSON.parse(history.at(-1).content), result.search)
+      assert.ok(confirmations[1].detail.endsWith(JSON.stringify(result.search, null, 2)))
+      assert.equal(JSON.stringify(requests.slice(before)).includes('synthetic-scope'), false)
+      assert.equal(JSON.stringify(requests.slice(before)).includes(fixture), false)
+    }
+  }
+  pass('two native approvals gate requests (0 / 1 / 2); declined and exceptional sends never report success')
+
+  for (const approvals of [['wait'], [1, 'wait']]) {
+    const before = requests.length
+    await dialogs(approvals)
+    await select()
+    await page.evaluate(() => { window.pendingFile = window.assistant.runFiles({ taskId: 'cancel-files', text: 'report' }) })
+    await application.evaluate(async () => { await globalThis.dialogEntered })
+    await assert.rejects(localTask())
+    await assert.rejects(page.evaluate(() => window.assistant.selectDirectory()))
+    await page.evaluate(() => window.assistant.cancel('cancel-files'))
+    assert.equal((await page.evaluate(() => window.pendingFile)).state, 'cancelled')
+    await application.evaluate(() => globalThis.resolveApproval({ response: 1 }))
+    assert.equal(requests.length - before, approvals.length - 1)
+    assert.equal((await localTask()).state, 'failed')
+  }
+  await dialogs(['wait'])
+  await select()
+  const beforeTimeout = requests.length
+  await application.evaluate(() => {
+    globalThis.originalTimeout = AbortSignal.timeout
+    AbortSignal.timeout = () => globalThis.originalTimeout(30)
+  })
+  const timedOut = await fileTask('timeout-files')
+  assert.equal(timedOut.state, 'failed')
+  assert.ok(timedOut.text.includes('超时'))
+  await application.evaluate(() => { AbortSignal.timeout = globalThis.originalTimeout; globalThis.resolveApproval({ response: 1 }) })
+  assert.equal(requests.length, beforeTimeout)
+  assert.equal((await localTask()).state, 'failed')
+  pass('cancel and timeout release captured grants; late approval cannot continue; tasks cannot reenter')
+
+  for (scenario of ['refusal', 'text']) {
+    await dialogs([1])
+    await select()
+    assert.equal((await fileTask()).state, 'failed')
+    assert.equal((await localTask()).state, 'failed')
+  }
+  pass('model refusal and text without file evidence are explicit failures')
+  scenario = 'search'
+  await page.reload()
+  await dialogs()
+  await page.locator('#select-directory').click()
+  await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已选择'))
+  await page.locator('#file-query').fill('report')
+  const beforeLocalUi = requests.length
+  await page.locator('#search-local').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(requests.length, beforeLocalUi)
+  assert.equal(await page.locator('#file-results li').count(), 2)
+  assert.ok((await page.locator('#scope-state').textContent()).includes('已结束'))
+  await dialogs([1, 1])
+  await page.locator('#select-directory').click()
+  await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已选择'))
+  await page.locator('#file-mode').check()
+  await page.locator('#task-input').fill('找一下 report 文件名，不读取正文')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(await page.locator('#file-results li').count(), 2)
+  assert.equal(await page.locator('#search-local').isDisabled(), true)
+  assert.ok((await page.locator('.message.assistant').last().textContent()).includes('模拟模型'))
+  await page.screenshot({ path: join(artifacts, 'file-search.png'), fullPage: true, animations: 'disabled' })
+  pass('local and AI file controls render relative paths and end one-use authorization')
+  scenario = 'status'
+
+  await application.evaluate(() => { process.env.ASSISTANT_MODEL = 'local-fixture' })
   await page.reload()
   await page.locator('#task-input').fill('看看当前电脑状态')
   await page.locator('#send').click()
@@ -131,8 +337,29 @@ try {
   await page.screenshot({ path: join(artifacts, 'narrow.png'), fullPage: true })
   assert.equal(errors.length, 0, errors.join('\n'))
   pass('desktop and narrow layouts render without page errors or horizontal overflow')
+  scenario = 'search'
+  await dialogs(['wait'])
+  await select()
+  const beforeClose = requests.length
+  await page.evaluate(() => { window.pendingFile = window.assistant.runFiles({ taskId: 'close-files', text: 'report' }).catch(() => {}) })
+  await application.evaluate(async () => { await globalThis.dialogEntered })
+  const reopened = application.waitForEvent('window')
+  await application.evaluate(({ app, BrowserWindow }) => {
+    globalThis.preventTestQuit = event => event.preventDefault()
+    app.on('before-quit', globalThis.preventTestQuit)
+    BrowserWindow.getAllWindows()[0].destroy()
+    app.emit('activate')
+  })
+  page = await reopened
+  await page.waitForSelector('#task-input')
+  await application.evaluate(() => globalThis.resolveApproval({ response: 1 }))
+  assert.equal((await localTask()).state, 'failed')
+  assert.equal(requests.length, beforeClose)
+  await application.evaluate(({ app }) => app.removeListener('before-quit', globalThis.preventTestQuit))
+  pass('closing the owner window invalidates authorization and late approval after reopening')
   console.log(`${passed} desktop checks passed; model responses are local fixtures, measurements are live.`)
 } finally {
   if (application) await application.close()
   await new Promise(resolveClose => server.close(resolveClose))
+  await rm(fixture, { recursive: true, force: true })
 }

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { runAgent, validateToolCall } from '../src/agent.ts'
 import type { ModelClient, ModelTurn, Message } from '../src/model.ts'
 import type { SystemStatus, TaskEvent } from '../src/contracts.ts'
+import { availableTools, modelTools, parseToolCall } from '../src/tools.ts'
 
 const snapshot: SystemStatus = { sampledAt: '2026-01-01T00:00:00.000Z', cpuWindowMs: 500, cpuUsagePercent: 25, logicalCores: 4, memoryTotalBytes: 16 * 1024 ** 3, memoryFreeBytes: 8 * 1024 ** 3 }
 const call: ModelTurn = { content: '先查询状态。', calls: [{ id: 'call-test', type: 'function', function: { name: 'get_system_status', arguments: '{}' } }] }
@@ -70,4 +71,46 @@ test('cancellation after model response prevents tool execution', async () => {
 
 test('empty answer is not accepted as task completion', async () => {
   await assert.rejects(runAgent(request, scripted([{ content: ' ', calls: [] }]), async () => snapshot, new AbortController().signal, () => {}))
+})
+
+test('catalog schema and runtime tool sets agree; parse is stricter than schema', () => {
+  for (const enabled of [false, true]) {
+    assert.deepEqual(modelTools(enabled).map(tool => tool.type === 'function' && tool.function.name), availableTools(enabled).map(tool => tool.name))
+  }
+  for (const args of ['{}', '{"query":"../file"}', '{"query":"file","root":"anything"}', '{"query":4}']) {
+    assert.throws(() => parseToolCall('search_files', args))
+  }
+  assert.throws(() => parseToolCall('search_files', '{"query":"file"}', false))
+  assert.deepEqual(parseToolCall('search_files', '{"query":"file"}').args, { query: 'file' })
+})
+
+test('file results require approval before a tool message or next request', async () => {
+  const fileCall: ModelTurn = { content: null, calls: [{ id: 'file-call', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }] }
+  const search = { paths: ['report.txt'], scannedEntries: 1, partial: false, reasons: [], ioErrors: 0 }
+  for (const approval of ['accept', 'reject', 'cancel'] as const) {
+    const requests: Message[][] = []
+    const controller = new AbortController()
+    const operation = runAgent(request, scripted([fileCall, { content: '找到 report.txt', calls: [] }], requests), async () => snapshot, controller.signal, () => {}, {
+      async search(query) { assert.equal(query, 'report'); return search },
+      async confirmResults(value) {
+        assert.deepEqual(value, search)
+        if (approval === 'reject') throw new Error('declined')
+        if (approval === 'cancel') controller.abort()
+      },
+    })
+    if (approval === 'accept') {
+      assert.deepEqual((await operation).search, search)
+      assert.equal(requests.length, 2)
+      const message = requests[1]!.at(-1)!
+      assert.equal(message.role, 'tool')
+      if (message.role === 'tool') {
+        assert.equal(message.tool_call_id, 'file-call')
+        assert.deepEqual(JSON.parse(message.content as string), search)
+      }
+    } else {
+      await assert.rejects(operation)
+      assert.equal(requests.length, 1)
+      assert.equal(requests.flat().some(message => message.role === 'tool'), false)
+    }
+  }
 })

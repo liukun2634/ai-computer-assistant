@@ -15,11 +15,18 @@
       <div id="messages" class="messages" role="log" aria-live="polite"><p class="empty">暂无消息</p></div>
       <form id="composer" class="composer">
         <label for="task-input">任务</label>
+        <label class="file-mode"><input id="file-mode" type="checkbox">AI 文件任务</label>
         <textarea id="task-input" rows="3" placeholder="看看当前电脑状态" aria-describedby="input-error"></textarea>
         <div class="compose-footer"><span id="input-error" role="alert"></span><span id="count">0 / 4000</span><button id="cancel" type="button" title="取消任务" aria-label="取消任务" hidden><i data-lucide="square"></i></button><button id="send" type="submit" title="发送任务" aria-label="发送任务" disabled><i data-lucide="arrow-up"></i></button></div>
       </form>
     </section>
     <aside class="results" aria-label="电脑状态与任务过程">
+      <section class="file-scope" aria-labelledby="file-heading">
+        <div class="section-heading"><h2 id="file-heading">文件查找</h2><button id="select-directory" type="button" title="选择一次查找范围" aria-label="选择一次查找范围"><i data-lucide="folder-open"></i>选择目录</button></div>
+        <p id="scope-state" role="status">未选择目录</p>
+        <form id="file-search-form"><label for="file-query">文件名片段</label><div class="file-query-row"><input id="file-query" type="text" maxlength="128" autocomplete="off" placeholder="report"><button id="search-local" type="submit"><i data-lucide="search"></i>本地查找</button></div></form>
+        <p id="file-result-state" role="status">暂无查找结果</p><ol id="file-results" aria-label="相对路径结果"></ol>
+      </section>
       <div class="section-heading"><h2>电脑状态</h2><button id="inspect" type="button"><i data-lucide="activity"></i>状态采集</button></div>
       <div id="snapshot" class="snapshot" data-ready="false">
         <div class="metric"><span>CPU 总占用</span><strong id="cpu">--</strong><span id="cpu-window">未采样</span></div>

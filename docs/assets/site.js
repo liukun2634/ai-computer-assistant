@@ -12,17 +12,31 @@ for (const [selector, query] of [
 }
 
 const sectionLinks = [...document.querySelectorAll('.page-toc a[href^="#"]')]
-if (sectionLinks.length && 'IntersectionObserver' in window) {
-  const observer = new IntersectionObserver(entries => {
-    const current = entries.find(entry => entry.isIntersecting)
-    if (!current) return
+if (sectionLinks.length) {
+  let scheduled = false
+  const updateSection = () => {
+    scheduled = false
+    const boundary = (document.querySelector('.site-header')?.getBoundingClientRect().height ?? 0) + 24
+    let current = null
     for (const link of sectionLinks) {
-      if (link.hash === `#${current.target.id}`) link.setAttribute('aria-current', 'location')
+      const section = document.getElementById(link.hash.slice(1))
+      if (section && section.getBoundingClientRect().top <= boundary) current = link
+    }
+    if (window.scrollY > 0 && Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight - 1) {
+      current = sectionLinks.at(-1)
+    }
+    for (const link of sectionLinks) {
+      if (link === current) link.setAttribute('aria-current', 'location')
       else link.removeAttribute('aria-current')
     }
-  }, { rootMargin: '-130px 0px -55% 0px' })
-  for (const link of sectionLinks) {
-    const section = document.getElementById(link.hash.slice(1))
-    if (section) observer.observe(section)
   }
+  const scheduleSection = () => {
+    if (scheduled) return
+    scheduled = true
+    requestAnimationFrame(updateSection)
+  }
+  window.addEventListener('scroll', scheduleSection, { passive: true })
+  window.addEventListener('resize', scheduleSection)
+  document.addEventListener('load', scheduleSection, true)
+  scheduleSection()
 }

@@ -1,6 +1,6 @@
 import { lstat, opendir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { TaskError } from './contracts.ts'
+import { RecoverableToolError, TaskError } from './contracts.ts'
 import { hiddenFilter } from './file-metadata.ts'
 
 export type SearchResult = {
@@ -13,10 +13,13 @@ export type SearchResult = {
 export const SEARCH_LIMITS = { depth: 8, entries: 10_000, results: 20, milliseconds: 5_000, characters: 2_000 }
 
 export function parseSearchQuery(value: unknown): string {
-  if (typeof value !== 'string') throw new TaskError('文件名查询必须是文字。')
+  if (typeof value !== 'string') throw new RecoverableToolError('INVALID_QUERY', '文件名查询必须是文字。')
   const query = value.trim()
-  if (!query || query.length > 128 || query === '.' || /[/\\:*?\[\]{}\x00-\x1f\x7f]|\.\./.test(query)) {
-    throw new TaskError('请输入 1 到 128 个字符的文件名片段，不接受路径、通配符或控制字符。')
+  if (query === '.' || /[/\\:\x00-\x1f\x7f]|\.\./.test(query)) {
+    throw new TaskError('文件名查询不接受路径分隔符、上级目录或控制字符。')
+  }
+  if (!query || query.length > 128 || /[*?\[\]{}]/.test(query)) {
+    throw new RecoverableToolError('INVALID_QUERY', '请输入 1 到 128 个字符的文件名片段，不接受通配符。')
   }
   return query
 }
@@ -31,12 +34,12 @@ export async function normalizeSearchRoot(path: string): Promise<string> {
   }
 }
 
-function contained(root: string, path: string): boolean {
+export function contained(root: string, path: string): boolean {
   const suffix = relative(root, path)
   return suffix === '' || (!isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith(`..${sep}`))
 }
 
-function excluded(name: string): boolean {
+export function excluded(name: string): boolean {
   return name.startsWith('.') || /^(node_modules|id_rsa|id_ed25519|credentials(?:\..*)?|secrets?(?:\..*)?)$/i.test(name) || /\.(pem|key|p12|pfx)$/i.test(name)
 }
 

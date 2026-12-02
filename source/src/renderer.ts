@@ -95,6 +95,10 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   events.replaceChildren()
   element('snapshot').dataset.ready = 'false'
   element('sample-source').textContent = '等待本次任务采样'
+  const excerptPre = element<HTMLPreElement>('file-excerpt-content')
+  element('file-excerpt-meta').textContent = '暂无正文摘录'
+  excerptPre.textContent = ''
+  excerptPre.hidden = true
   if (files) {
     clearSelection()
     element('file-results').replaceChildren()
@@ -115,6 +119,16 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
         const item = document.createElement('li')
         item.textContent = JSON.stringify(path)
         element('file-results').append(item)
+      }
+      if (result.excerpt) {
+        const excerpt = result.excerpt
+        const range = excerpt.totalLines === 0 ? '空文件（0 行）' : `第 ${excerpt.startLine}-${excerpt.endLine} / ${excerpt.totalLines} 行`
+        const truncation = excerpt.truncated ? ` · 已截断：${excerpt.reasons.join(', ')}` : ' · 完整范围'
+        element('file-excerpt-meta').textContent = `${JSON.stringify(excerpt.path)} · ${range} · ${excerpt.byteLength} 字节${truncation}`
+        excerptPre.textContent = excerpt.content
+        excerptPre.hidden = excerpt.totalLines === 0
+      } else if (mode === 'model') {
+        element('file-excerpt-meta').textContent = '本次未读取文件正文'
       }
     }
     element('state').textContent = result.state === 'completed' ? '已完成' : result.state === 'cancelled' ? '已取消' : '未完成'

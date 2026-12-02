@@ -18,21 +18,47 @@ const fixture = await mkdtemp(join(tmpdir(), 'assistant-desktop-'))
 const searchRoot = join(fixture, 'synthetic-scope')
 await mkdir(join(searchRoot, 'notes'), { recursive: true })
 await writeFile(join(searchRoot, 'report.txt'), 'synthetic data')
-await writeFile(join(searchRoot, 'notes', 'report-draft.txt'), 'synthetic data')
+await writeFile(join(searchRoot, 'notes', 'report-draft.txt'), [
+  '标题：合成周报（测试文件）',
+  '要点：只读摘录仅限本次查找命中的相对路径。',
+  '转义核对：<img src=x onerror=alert(1)> 必须按纯文本显示。',
+  '结论：验证通过，未访问真实用户目录或外部模型。',
+].join('\n'), 'utf8')
+await writeFile(join(searchRoot, 'notes', 'long-preview.txt'), Array.from({ length: 40 }, (_, i) => `LINE_${i + 1}:${'a'.repeat(110)}"\\`).join('\n'), 'utf8')
 await writeFile(join(searchRoot, '.env'), 'not a credential; synthetic fixture')
 const server = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   requests.push(body)
-  const toolResult = body.messages.findLast(message => message.role === 'tool')
-  const message = scenario === 'refusal'
-    ? { role: 'assistant', content: null, refusal: 'synthetic refusal' }
-    : scenario === 'text'
-      ? { role: 'assistant', content: 'synthetic answer without evidence' }
-      : toolResult
-        ? { role: 'assistant', content: scenario === 'search' ? '模拟模型：在本轮授权目录中找到两条 report 文件名。未读取文件正文。' : '测试响应：已收到只读工具返回的真实数据。CPU 为短窗口采样，不能据此判断持续故障。' }
-        : { role: 'assistant', content: null, tool_calls: [{ id: 'call-desktop-fixture', type: 'function', function: scenario === 'search' ? { name: 'search_files', arguments: '{"query":"report"}' } : { name: 'get_system_status', arguments: '{}' } }] }
+  const toolMessages = body.messages.filter(message => message.role === 'tool')
+  const toolResult = toolMessages.at(-1)
+  let message
+  if (scenario === 'refusal') {
+    message = { role: 'assistant', content: null, refusal: 'synthetic refusal' }
+  } else if (scenario === 'text') {
+    message = { role: 'assistant', content: 'synthetic answer without evidence' }
+  } else if (scenario === 'excerpt') {
+    if (toolMessages.length === 0) {
+      message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-excerpt-search', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }] }
+    } else if (toolMessages.length === 1) {
+      message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-excerpt-read', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"notes/report-draft.txt","startLine":1,"lineCount":4}' } }] }
+    } else {
+      message = { role: 'assistant', content: '模拟模型：已查找并读取 notes/report-draft.txt 第 1-4 行摘录。正文显示只读摘录验证完成，其中的标签文本按纯文本保留。' }
+    }
+  } else if (scenario === 'long-excerpt') {
+    if (toolMessages.length === 0) {
+      message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-long-search', type: 'function', function: { name: 'search_files', arguments: '{"query":"long-preview"}' } }] }
+    } else if (toolMessages.length === 1) {
+      message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-long-read', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"notes/long-preview.txt","startLine":1,"lineCount":40}' } }] }
+    } else {
+      message = { role: 'assistant', content: '模拟模型：已收到长正文摘录。' }
+    }
+  } else if (toolResult) {
+    message = { role: 'assistant', content: scenario === 'search' ? '模拟模型：在本轮授权目录中找到两条 report 文件名。未读取文件正文。' : '测试响应：已收到只读工具返回的真实数据。CPU 为短窗口采样，不能据此判断持续故障。' }
+  } else {
+    message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-desktop-fixture', type: 'function', function: scenario === 'search' ? { name: 'search_files', arguments: '{"query":"report"}' } : { name: 'get_system_status', arguments: '{}' } }] }
+  }
   response.writeHead(200, { 'Content-Type': 'application/json' })
   response.end(JSON.stringify({ id: 'completion-fixture', object: 'chat.completion', created: 0, model: 'local-fixture', choices: [{ index: 0, message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] }))
 })
@@ -321,6 +347,85 @@ try {
   assert.ok((await page.locator('.message.assistant').last().textContent()).includes('模拟模型'))
   await page.screenshot({ path: join(artifacts, 'file-search.png'), fullPage: true, animations: 'disabled' })
   pass('local and AI file controls render relative paths and end one-use authorization')
+
+  scenario = 'excerpt'
+  for (const [approvals, expectedCount, state] of [[[1, 1, 0], 2, 'cancelled'], [[1, 1, 1], 3, 'completed']]) {
+    const before = requests.length
+    await dialogs(approvals)
+    await select()
+    const result = await fileTask('excerpt-chain-test')
+    assert.equal(result.state, state)
+    assert.equal(requests.length - before, expectedCount)
+    assert.equal((await localTask()).state, 'failed')
+    const confirmations = await application.evaluate(() => globalThis.confirmations)
+    assert.equal(confirmations.length, 3)
+    const excerptConfirmation = confirmations[2]
+    assert.equal(excerptConfirmation.defaultId, 0)
+    assert.equal(excerptConfirmation.cancelId, 0)
+    assert.ok(excerptConfirmation.message.includes(new URL(environment.ASSISTANT_BASE_URL).host))
+    assert.ok(excerptConfirmation.message.includes('本机服务'))
+    assert.ok(excerptConfirmation.detail.includes('"notes/report-draft.txt"'))
+    assert.ok(excerptConfirmation.detail.includes('第 1-4 行'))
+    assert.ok(excerptConfirmation.detail.includes('合成周报'))
+    assert.equal(excerptConfirmation.detail.includes(searchRoot), false)
+    assert.equal(excerptConfirmation.detail.includes('synthetic-scope'), false)
+    if (state === 'cancelled') {
+      assert.equal(requests.slice(before).flatMap(item => item.messages).some(message => message.role === 'tool' && message.tool_call_id === 'call-excerpt-read'), false)
+    } else {
+      assert.ok(result.excerpt)
+      assert.equal(result.excerpt.path, 'notes/report-draft.txt')
+      assert.equal(result.excerpt.startLine, 1)
+      assert.equal(result.excerpt.endLine, 4)
+      const finalMessages = requests.at(-1).messages
+      assert.equal(finalMessages.at(-1).tool_call_id, 'call-excerpt-read')
+      assert.deepEqual(JSON.parse(finalMessages.at(-1).content), result.excerpt)
+      assert.equal(JSON.stringify(requests.slice(before)).includes(searchRoot), false)
+      assert.equal(JSON.stringify(requests.slice(before)).includes(fixture), false)
+      assert.equal(JSON.stringify(requests.slice(before)).includes('synthetic-scope'), false)
+    }
+  }
+  pass('multi-step search -> excerpt chain enforces 3 native approvals and blocks declined excerpt return')
+
+  scenario = 'long-excerpt'
+  await dialogs([1, 1, 1])
+  await select()
+  const longResult = await fileTask('long-excerpt-preview')
+  assert.equal(longResult.state, 'completed')
+  assert.ok(longResult.excerpt)
+  const longConfirmations = await application.evaluate(() => globalThis.confirmations)
+  assert.equal(longConfirmations.length, 3)
+  const longDetail = longConfirmations[2].detail
+  const previewLine = longDetail.split('\n').at(-1)
+  assert.ok(previewLine.includes('…（预览已按 3200 字符截断'))
+  assert.ok(longDetail.includes(`正文字节：${longResult.excerpt.byteLength} 字节`))
+  const jsonPrefix = previewLine.split('…')[0]
+  assert.ok(jsonPrefix.length <= 3200)
+  assert.ok(longResult.excerpt.content.startsWith(JSON.parse(jsonPrefix)))
+  pass('long excerpt confirmation truncates preview on valid JSON boundary')
+  scenario = 'excerpt'
+
+  await page.reload()
+  await dialogs([1, 1, 1])
+  await page.locator('#select-directory').click()
+  await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已选择'))
+  await page.locator('#file-mode').check()
+  await page.locator('#task-input').fill('查找 report 草稿并读取第 1 到 4 行正文摘录')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(await page.locator('#file-results li').count(), 2)
+  assert.ok((await page.locator('#file-excerpt-meta').textContent()).includes('"notes/report-draft.txt"'))
+  assert.ok((await page.locator('#file-excerpt-meta').textContent()).includes('1-4'))
+  assert.equal(await page.locator('#file-excerpt-content').isVisible(), true)
+  assert.ok((await page.locator('#file-excerpt-content').textContent()).includes('合成周报'))
+  assert.ok((await page.locator('#file-excerpt-content').textContent()).includes('<img src=x onerror=alert(1)>'))
+  assert.equal(await page.locator('#file-excerpt-content img').count(), 0)
+  assert.equal((await page.locator('#events li').last().textContent()).includes('未采集状态'), false)
+  await page.screenshot({ path: join(artifacts, 'file-excerpt.png'), fullPage: true, animations: 'disabled' })
+  await page.locator('#inspect').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(await page.locator('#file-excerpt-content').isVisible(), false)
+  assert.equal(await page.locator('#file-excerpt-meta').textContent(), '暂无正文摘录')
+  pass('excerpt panel renders markup as plain text, captures synthetic screenshot, and clears on new task')
   scenario = 'status'
 
   await application.evaluate(() => { process.env.ASSISTANT_MODEL = 'local-fixture' })

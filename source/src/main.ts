@@ -7,6 +7,7 @@ import type { TaskEvent, TaskResult } from './contracts.ts'
 import { runAgent } from './agent.ts'
 import { createChatModel, modelEndpoint } from './model.ts'
 import { collectSystemStatus } from './system-status.ts'
+import { formatExcerptConfirmDetail, readFileExcerpt } from './file-excerpt.ts'
 import { normalizeSearchRoot, parseSearchQuery, searchFiles } from './file-search.ts'
 import { modelTools } from './tools.ts'
 
@@ -143,14 +144,28 @@ app.whenReady().then(async () => {
     const request = parseTaskRequest(value)
     return perform(request.taskId, async signal => {
       const root = takeGrant()
+      const allowedPaths = new Set<string>()
+      let excerptCount = 0
       const config = { model: process.env.ASSISTANT_MODEL || '', baseURL: process.env.ASSISTANT_BASE_URL || '', apiKey: process.env.ASSISTANT_API_KEY || '' }
       const endpoint = modelEndpoint(config)
       const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
       const target = `${endpoint.host}（${local ? '本机服务' : '网络服务'}）`
       await confirmSend(`第一次发送：${target}`, `本轮输入及工具说明将发送给上述服务。不会附加所选目录的绝对路径或名称。\n输入（JSON 转义）：\n${JSON.stringify(request.text)}\n工具说明：\n${JSON.stringify(modelTools(true))}`, signal)
       return runAgent(request, createChatModel(config, true), collectSystemStatus, signal, publish, {
-        search: (query, currentSignal) => searchFiles(root, query, currentSignal),
-        confirmResults: (result, currentSignal) => confirmSend(`回传查找结果：${target}`, `以下相对路径及计数将发送给模型；文件名是不可信数据。拒绝将停止本次任务。\n${JSON.stringify(result, null, 2)}`, currentSignal),
+        search: async (query, currentSignal) => {
+          const result = await searchFiles(root, query, currentSignal)
+          for (const path of result.paths) allowedPaths.add(path)
+          return result
+        },
+        readExcerpt: async (args, currentSignal) => {
+          if (excerptCount >= 2) throw new TaskError('单次任务最多读取两次文件摘录。')
+          const result = await readFileExcerpt(root, allowedPaths, args, currentSignal)
+          excerptCount++
+          return result
+        },
+        confirmOutput: (output, currentSignal) => output.kind === 'search'
+          ? confirmSend(`回传查找结果：${target}`, `以下相对路径及计数将发送给模型；文件名是不可信数据。拒绝将停止本次任务。\n${JSON.stringify(output.data, null, 2)}`, currentSignal)
+          : confirmSend(`回传文件正文摘录：${target}`, formatExcerptConfirmDetail(output.data), currentSignal),
       })
     })
   })

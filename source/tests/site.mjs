@@ -25,8 +25,8 @@ try {
   const page = await created
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  for (const name of ['index.html', '01-computer-status.html', '02-file-search.html']) {
-    if (!existsSync(join(docs, name))) continue
+  for (const name of ['index.html', '01-computer-status.html', '02-file-search.html', '03-file-excerpt.html']) {
+    assert.ok(existsSync(join(docs, name)), `Missing static page: ${name}`)
     const url = pathToFileURL(join(docs, name)).href
     await page.goto(url)
     assert.equal(await page.locator('.site-header > a').count(), 2)
@@ -47,7 +47,8 @@ try {
     }
     assert.ok(audit.sections.every(section => audit.toc.includes(section)), `Incomplete TOC: ${name}`)
     for (const snippet of audit.snippets) {
-      const snapshot = join(docs, 'code', ...(name.startsWith('02-') ? ['chapter-02'] : []), `${snippet.file}.txt`)
+      const chapterDir = name.startsWith('03-') ? ['chapter-03'] : name.startsWith('02-') ? ['chapter-02'] : []
+      const snapshot = join(docs, 'code', ...chapterDir, `${snippet.file}.txt`)
       assert.ok(normalize(readFileSync(snapshot, 'utf8')).includes(normalize(snippet.text)), `Excerpt mismatch: ${name}, ${snippet.file}`)
     }
     for (const width of [320, 390, 1440]) {
@@ -68,9 +69,9 @@ try {
         assert.ok(await image.evaluate(async element => { await element.decode(); return element.complete && element.naturalWidth > 0 }))
         assert.ok(await image.isVisible())
       }
-      if (name.startsWith('02-')) {
+      if (name.startsWith('02-') || name.startsWith('03-')) {
         await page.locator('h1').scrollIntoViewIfNeeded()
-        await page.screenshot({ path: join(artifacts, `chapter-02-${width}.png`) })
+        await page.screenshot({ path: join(artifacts, `chapter-${name.slice(0, 2)}-${width}.png`) })
       }
     }
     await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))

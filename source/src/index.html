@@ -27,6 +27,11 @@
         <form id="file-search-form"><label for="file-query">文件名片段</label><div class="file-query-row"><input id="file-query" type="text" maxlength="128" autocomplete="off" placeholder="report"><button id="search-local" type="submit"><i data-lucide="search"></i>本地查找</button></div></form>
         <p id="file-result-state" role="status">暂无查找结果</p><ol id="file-results" aria-label="相对路径结果"></ol>
       </section>
+      <section class="file-excerpt" aria-labelledby="excerpt-heading">
+        <div class="section-heading"><h2 id="excerpt-heading">文件内容摘录</h2></div>
+        <p id="file-excerpt-meta" role="status">暂无正文摘录</p>
+        <pre id="file-excerpt-content" aria-label="文件正文摘录" hidden></pre>
+      </section>
       <div class="section-heading"><h2>电脑状态</h2><button id="inspect" type="button"><i data-lucide="activity"></i>状态采集</button></div>
       <div id="snapshot" class="snapshot" data-ready="false">
         <div class="metric"><span>CPU 总占用</span><strong id="cpu">--</strong><span id="cpu-window">未采样</span></div>

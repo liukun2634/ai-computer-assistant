@@ -31,6 +31,7 @@ export type TaskResult = {
   text: string
   snapshot?: SystemStatus
   search?: import('./file-search.ts').SearchResult
+  excerpt?: import('./file-excerpt.ts').FileExcerpt
 }
 
 export type AssistantApi = {
@@ -44,6 +45,13 @@ export type AssistantApi = {
 }
 
 export class TaskError extends Error {}
+export class RecoverableToolError extends TaskError {
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
 export class TaskCancelled extends TaskError {}
 
 export function parseTaskId(value: unknown): string {

@@ -1,8 +1,25 @@
 import { createIcons, Activity, ArrowUp, Monitor, Square, FolderOpen, Search } from 'lucide'
 import { MAX_INPUT_LENGTH } from './contracts.ts'
-import type { AssistantApi, SystemStatus, TaskResult } from './contracts.ts'
+import type { AssistantApi, SystemStatus, TaskResult, TaskTrace, TraceSpanKind, TraceSpanOutcome } from './contracts.ts'
+import { STOP_REASON_LABELS } from './trace.ts'
 
 declare global { interface Window { assistant: AssistantApi } }
+
+const SPAN_KIND_LABELS: Record<TraceSpanKind, string> = {
+  model: '模型',
+  tool: '工具',
+  approval: '审批',
+  recovery: '自纠',
+  terminal: '终态',
+}
+
+const SPAN_OUTCOME_LABELS: Record<TraceSpanOutcome, string> = {
+  ok: '正常',
+  recoverable_error: '可恢复错误',
+  declined: '已拒绝',
+  error: '失败',
+  cancelled: '已取消',
+}
 
 function element<ElementType extends HTMLElement>(id: string): ElementType {
   const value = document.getElementById(id)
@@ -77,6 +94,46 @@ function showSnapshot(snapshot: SystemStatus, direct: boolean): void {
   element('snapshot').dataset.ready = 'true'
 }
 
+function resetTraceRunning(): void {
+  const status = element('trace-status')
+  status.textContent = '运行中'
+  delete status.dataset.stopReason
+  element('trace-summary').dataset.ready = 'false'
+  element('trace-duration').textContent = '统计中…'
+  element('trace-counts').textContent = '统计中…'
+  element('trace-usage').textContent = '等待任务结束'
+  element('trace-spans').replaceChildren()
+}
+
+function renderTrace(trace: TaskTrace): void {
+  const status = element('trace-status')
+  status.textContent = STOP_REASON_LABELS[trace.stopReason]
+  status.dataset.stopReason = trace.stopReason
+  element('trace-summary').dataset.ready = 'true'
+  element('trace-duration').textContent = `总计 ${trace.durationMs} ms（模型 ${trace.totalsMs.model} / 工具 ${trace.totalsMs.tool} / 审批 ${trace.totalsMs.approval} / 自纠 ${trace.totalsMs.recovery} ms）`
+  element('trace-counts').textContent = `模型 ${trace.rounds} 轮 · 工具尝试 ${trace.toolAttempts} / 成功 ${trace.toolSuccesses} / 自纠 ${trace.recoverableErrors} 次`
+  element('trace-usage').textContent = trace.usage.status === 'available'
+    ? `输入 ${trace.usage.promptTokens} / 输出 ${trace.usage.completionTokens} / 合计 ${trace.usage.totalTokens}（Token 不等于精确费用）`
+    : '模型未返回 Token 用量'
+  const spanList = element('trace-spans')
+  spanList.replaceChildren()
+  for (const span of trace.spans) {
+    const item = document.createElement('li')
+    item.dataset.kind = span.kind
+    item.dataset.outcome = span.outcome
+    const parts = [
+      `[${SPAN_KIND_LABELS[span.kind]}] ${span.name}`,
+      `${span.durationMs} ms`,
+      SPAN_OUTCOME_LABELS[span.outcome],
+    ]
+    if (span.errorCode) parts.push(span.errorCode)
+    if (span.meta?.partial) parts.push('部分结果')
+    if (span.meta?.truncated) parts.push('已截断')
+    item.textContent = parts.join(' · ')
+    spanList.append(item)
+  }
+}
+
 async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   if (activeTask || choosing) return
   refreshInput()
@@ -93,16 +150,17 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   cancel.disabled = false
   element('state').textContent = '处理中'
   events.replaceChildren()
+  resetTraceRunning()
   element('snapshot').dataset.ready = 'false'
   element('sample-source').textContent = '等待本次任务采样'
   const excerptPre = element<HTMLPreElement>('file-excerpt-content')
   element('file-excerpt-meta').textContent = '暂无正文摘录'
   excerptPre.textContent = ''
   excerptPre.hidden = true
+  element('file-results').replaceChildren()
+  element('file-result-state').textContent = files ? '查找中' : '暂无文件查找结果'
   if (files) {
     clearSelection()
-    element('file-results').replaceChildren()
-    element('file-result-state').textContent = '查找中'
     element('scope-state').textContent = '正在提交本次目录授权'
   }
   appendMessage('user', direct ? '直接采集当前电脑状态' : text)
@@ -111,6 +169,7 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
     const result: TaskResult = direct ? await window.assistant.inspectSystem(taskId) : mode === 'local' ? await window.assistant.searchFiles({ taskId, query: text }) : files ? await window.assistant.runFiles({ taskId, text }) : await window.assistant.run({ taskId, text })
     if (result.taskId !== activeTask) throw new Error('Task mismatch')
     appendMessage(result.state !== 'completed' ? 'error' : 'assistant', result.text)
+    if (result.trace) renderTrace(result.trace)
     if (result.snapshot) showSnapshot(result.snapshot, direct)
     else element('sample-source').textContent = '本次任务未采集，数值如有显示则为上次结果'
     if (files) {
@@ -136,6 +195,14 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   } catch {
     appendMessage('error', '任务请求失败，输入已保留。')
     element('state').textContent = '未完成'
+    const status = element('trace-status')
+    status.textContent = '请求异常'
+    delete status.dataset.stopReason
+    element('trace-summary').dataset.ready = 'false'
+    element('trace-duration').textContent = '--'
+    element('trace-counts').textContent = '--'
+    element('trace-usage').textContent = '模型未返回 Token 用量'
+    element('trace-spans').replaceChildren()
     element('sample-source').textContent = '本次请求失败，数值如有显示则为上次结果'
     if (files) element('file-result-state').textContent = '本轮查找失败'
   } finally {

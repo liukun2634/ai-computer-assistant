@@ -1,10 +1,12 @@
-import { RecoverableToolError, TaskError } from './contracts.ts'
+import { RecoverableToolError, TaskCancelled, TaskError } from './contracts.ts'
 import type { SystemStatus, TaskEvent, TaskRequest, TaskResult } from './contracts.ts'
 import type { ExcerptArgs, FileExcerpt } from './file-excerpt.ts'
 import type { SearchResult } from './file-search.ts'
-import type { Message, ModelClient } from './model.ts'
+import type { Message, ModelClient, ModelTurn } from './model.ts'
 import { parseToolCall } from './tools.ts'
 import type { ToolOutput } from './tools.ts'
+import { normalizeTokenUsage } from './trace.ts'
+import type { TraceRecorder } from './trace.ts'
 
 export const INSTRUCTIONS = [
   '你是只读电脑助手，用中文回答。',
@@ -45,6 +47,7 @@ export async function runAgent(
   signal: AbortSignal,
   emit: (event: TaskEvent) => void,
   files?: FileTask,
+  trace?: TraceRecorder,
 ): Promise<TaskResult> {
   const messages: Message[] = [
     { role: 'system', content: INSTRUCTIONS },
@@ -63,32 +66,54 @@ export async function runAgent(
   for (let round = 1; round <= maxRounds; round++) {
     signal.throwIfAborted()
     emit({ taskId: request.taskId, stage: 'model', message: `请求模型，第 ${round} 轮` })
-    const turn = await model.next(messages, signal)
+    const modelSpan = trace?.startSpan('model', 'model.turn', { round })
+    let turn: ModelTurn
+    try {
+      turn = await model.next(messages, signal)
+    } catch (error) {
+      if (signal.aborted) {
+        modelSpan?.end('cancelled')
+      } else if (error instanceof TaskError && error.stopReason === 'model_refusal') {
+        modelSpan?.end('error', { finishReason: 'refusal' })
+      } else {
+        modelSpan?.end('error')
+      }
+      throw error
+    }
+    const finishReason = turn.finishReason ?? (turn.calls.length > 0 ? 'tool_calls' : 'stop')
+    const usage = normalizeTokenUsage(turn.usage)
+    modelSpan?.end(signal.aborted ? 'cancelled' : 'ok', { finishReason, usage })
     signal.throwIfAborted()
     if (!turn.calls.length) {
-      if (!turn.content?.trim()) throw new TaskError('模型没有返回可显示的回答。')
-      if (files && !search) throw new TaskError('模型没有执行文件查找，本次任务未完成。')
+      if (!turn.content?.trim()) throw new TaskError('模型没有返回可显示的回答。', 'model_error')
+      if (files && !search) throw new TaskError('模型没有执行文件查找，本次任务未完成。', 'model_error')
       emit({ taskId: request.taskId, stage: 'answer', message: completionMessage(snapshot, search, excerpt) })
       return {
         taskId: request.taskId,
         state: search?.ioErrors ? 'failed' : 'completed',
+        stopReason: search?.ioErrors ? 'tool_error' : 'completed',
         text: search?.ioErrors ? `文件查找发生 I/O 错误，结果不完整。\n${turn.content}` : turn.content,
         ...(snapshot ? { snapshot } : {}),
         ...(search ? { search } : {}),
         ...(excerpt ? { excerpt } : {}),
       }
     }
-    if (turn.calls.length !== 1) throw new TaskError('本版每轮只执行一个工具调用。')
+    if (turn.calls.length !== 1) throw new TaskError('本版每轮只执行一个工具调用。', 'invalid_tool_call')
     if (round === maxRounds || toolAttempts >= maxToolAttempts || toolSuccesses >= maxToolSuccesses) {
-      throw new TaskError('达到调用预算，停止执行新工具。')
+      throw new TaskError('达到调用预算，停止执行新工具。', 'budget_exhausted')
     }
     const call = turn.calls[0]!
-    if (!call.id) throw new TaskError('工具调用缺少标识。')
+    if (!call.id) throw new TaskError('工具调用缺少标识。', 'invalid_tool_call')
     let parsed: ReturnType<typeof parseToolCall>
     try {
       parsed = parseToolCall(call.function.name, call.function.arguments, Boolean(files))
     } catch (error) {
       if (error instanceof RecoverableToolError) {
+        const recoverySpan = trace?.startSpan('recovery', 'recovery.parse', {
+          round,
+          toolName: call.function.name,
+          errorCode: error.code,
+        })
         toolAttempts++
         emit({ taskId: request.taskId, stage: 'tool', message: `参数需调整：${call.function.name}（${error.code}）` })
         messages.push({ role: 'assistant', content: turn.content, tool_calls: turn.calls })
@@ -97,15 +122,17 @@ export async function runAgent(
           tool_call_id: call.id,
           content: JSON.stringify({ error: { code: error.code, retryable: true, message: error.message } }),
         })
+        recoverySpan?.end('recoverable_error')
         continue
       }
       throw error
     }
     const { tool, args } = parsed
     if (tool.name === 'read_file_excerpt' && excerptSuccesses >= maxExcerptSuccesses) {
-      throw new TaskError('单次任务最多读取两次文件摘录。')
+      throw new TaskError('单次任务最多读取两次文件摘录。', 'budget_exhausted')
     }
     emit({ taskId: request.taskId, stage: 'tool', message: `调用 ${tool.name}` })
+    const toolSpan = trace?.startSpan('tool', `tool.${tool.name}`, { round, toolName: tool.name })
     let output: ToolOutput
     try {
       output = await tool.execute(
@@ -114,8 +141,12 @@ export async function runAgent(
         signal,
       )
     } catch (error) {
-      signal.throwIfAborted()
+      if (signal.aborted) {
+        toolSpan?.end('cancelled')
+        signal.throwIfAborted()
+      }
       if (error instanceof RecoverableToolError) {
+        toolSpan?.end('recoverable_error', { errorCode: error.code })
         toolAttempts++
         emit({ taskId: request.taskId, stage: 'tool', message: `工具返回可恢复错误：${tool.name}（${error.code}）` })
         messages.push({ role: 'assistant', content: turn.content, tool_calls: turn.calls })
@@ -126,11 +157,41 @@ export async function runAgent(
         })
         continue
       }
+      toolSpan?.end('error')
       throw error
     }
+    const toolMeta = output.kind === 'search'
+      ? {
+          resultCount: output.data.paths.length,
+          scannedEntries: output.data.scannedEntries,
+          partial: output.data.partial,
+        }
+      : output.kind === 'excerpt'
+        ? {
+            truncated: output.data.truncated,
+            byteLength: output.data.byteLength,
+            lineCount: output.data.endLine >= output.data.startLine ? output.data.endLine - output.data.startLine + 1 : 0,
+          }
+        : undefined
+    const toolOutcome = output.kind === 'search' && output.data.ioErrors > 0 ? 'error' : signal.aborted ? 'cancelled' : 'ok'
+    toolSpan?.end(toolOutcome, toolMeta ? { meta: toolMeta } : undefined)
     signal.throwIfAborted()
     if (output.kind === 'search' || output.kind === 'excerpt') {
-      await files!.confirmOutput(output, signal)
+      const approvalName = output.kind === 'search' ? 'approval.search_output' : 'approval.excerpt_output'
+      const approvalSpan = trace?.startSpan('approval', approvalName, { round, toolName: tool.name })
+      try {
+        await files!.confirmOutput(output, signal)
+      } catch (error) {
+        if (error instanceof TaskCancelled) {
+          approvalSpan?.end(error.stopReason === 'approval_declined' ? 'declined' : 'cancelled')
+        } else if (signal.aborted) {
+          approvalSpan?.end('cancelled')
+        } else {
+          approvalSpan?.end('error')
+        }
+        throw error
+      }
+      approvalSpan?.end(signal.aborted ? 'cancelled' : 'ok')
       signal.throwIfAborted()
       if (output.kind === 'search') {
         search = output.data
@@ -146,5 +207,5 @@ export async function runAgent(
     messages.push({ role: 'assistant', content: turn.content, tool_calls: turn.calls })
     messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(output.data) })
   }
-  throw new TaskError('任务未完成。')
+  throw new TaskError('任务未完成。', 'budget_exhausted')
 }

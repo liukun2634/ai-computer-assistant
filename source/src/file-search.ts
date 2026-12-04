@@ -16,7 +16,7 @@ export function parseSearchQuery(value: unknown): string {
   if (typeof value !== 'string') throw new RecoverableToolError('INVALID_QUERY', '文件名查询必须是文字。')
   const query = value.trim()
   if (query === '.' || /[/\\:\x00-\x1f\x7f]|\.\./.test(query)) {
-    throw new TaskError('文件名查询不接受路径分隔符、上级目录或控制字符。')
+    throw new TaskError('文件名查询不接受路径分隔符、上级目录或控制字符。', 'invalid_tool_call')
   }
   if (!query || query.length > 128 || /[*?\[\]{}]/.test(query)) {
     throw new RecoverableToolError('INVALID_QUERY', '请输入 1 到 128 个字符的文件名片段，不接受通配符。')

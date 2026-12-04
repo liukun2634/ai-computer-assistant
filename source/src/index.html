@@ -38,7 +38,16 @@
         <div class="memory-row"><div><span>总内存</span><strong id="memory-total">--</strong></div><div><span>空闲内存</span><strong id="memory-free">--</strong></div></div>
         <dl><div><dt>逻辑核数</dt><dd id="cores">--</dd></div><div><dt>采样时间</dt><dd id="sampled-at">--</dd></div><div><dt>来源</dt><dd id="sample-source">未采集</dd></div></dl>
       </div>
-      <section class="timeline"><h2>任务过程</h2><ol id="events"><li class="empty">暂无执行记录</li></ol></section>
+      <section class="timeline" aria-labelledby="timeline-heading">
+        <div class="section-heading"><h2 id="timeline-heading">任务过程</h2><span id="trace-status" class="trace-badge" role="status">暂无观测记录</span></div>
+        <dl id="trace-summary" class="trace-summary" data-ready="false">
+          <div><dt>耗时归因</dt><dd id="trace-duration">--</dd></div>
+          <div><dt>轮次与工具</dt><dd id="trace-counts">--</dd></div>
+          <div><dt>Token 用量</dt><dd id="trace-usage">--</dd></div>
+        </dl>
+        <ol id="trace-spans" class="trace-spans" aria-label="脱敏步骤跨度"></ol>
+        <ol id="events"><li class="empty">暂无执行记录</li></ol>
+      </section>
     </aside>
   </main>
   <script type="module" src="./renderer.js"></script>

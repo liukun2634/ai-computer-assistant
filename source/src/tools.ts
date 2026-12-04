@@ -30,7 +30,7 @@ export const toolCatalog: readonly Tool[] = [
     description: '读取当前电脑一次短窗口内的 CPU 总占用、逻辑核数、内存总量与空闲量。只读，不接受参数。',
     parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
     parse(value) {
-      if (Object.keys(value).length !== 0) throw new TaskError('get_system_status 只接受空参数对象。')
+      if (Object.keys(value).length !== 0) throw new TaskError('get_system_status 只接受空参数对象。', 'invalid_tool_call')
       return {}
     },
     async execute(_args, context, signal) { return { kind: 'snapshot', data: await context.collect(signal) } },
@@ -41,13 +41,13 @@ export const toolCatalog: readonly Tool[] = [
     parameters: { type: 'object', properties: { query: { type: 'string', minLength: 1, maxLength: 128 } }, required: ['query'], additionalProperties: false },
     parse(value) {
       for (const key of Object.keys(value)) {
-        if (key !== 'query') throw new TaskError('search_files 只接受 query 字段。')
+        if (key !== 'query') throw new TaskError('search_files 只接受 query 字段。', 'invalid_tool_call')
       }
       if (!('query' in value)) throw new RecoverableToolError('MISSING_ARGUMENT', 'search_files 缺少 query 字段。')
       return { query: parseSearchQuery(value.query) }
     },
     async execute(args, context, signal) {
-      if (!context.search) throw new TaskError('本次任务没有文件查找授权。')
+      if (!context.search) throw new TaskError('本次任务没有文件查找授权。', 'tool_error')
       return { kind: 'search', data: await context.search(args.query!, signal) }
     },
   },
@@ -68,7 +68,7 @@ export const toolCatalog: readonly Tool[] = [
       return { excerpt: parseExcerptArgs(value) }
     },
     async execute(args, context, signal) {
-      if (!context.readExcerpt) throw new TaskError('本次任务没有文件正文摘录授权。')
+      if (!context.readExcerpt) throw new TaskError('本次任务没有文件正文摘录授权。', 'tool_error')
       return { kind: 'excerpt', data: await context.readExcerpt(args.excerpt!, signal) }
     },
   },
@@ -84,7 +84,7 @@ export function modelTools(fileSearch: boolean): ChatCompletionTool[] {
 
 export function parseToolCall(name: string, text: string, fileSearch = true): { tool: Tool; args: ToolArguments } {
   const tool = availableTools(fileSearch).find(candidate => candidate.name === name)
-  if (!tool) throw new TaskError('模型请求了未开放的工具。')
+  if (!tool) throw new TaskError('模型请求了未开放的工具。', 'invalid_tool_call')
   let value: unknown
   try { value = JSON.parse(text) } catch { throw new RecoverableToolError('INVALID_JSON', '工具参数不是合法 JSON，请改用合法的 JSON 对象。') }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RecoverableToolError('INVALID_ARGUMENTS', '工具参数必须是对象。')

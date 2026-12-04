@@ -7,6 +7,7 @@ import { RecoverableToolError, TaskCancelled, TaskError } from '../src/contracts
 import type { SystemStatus, TaskEvent } from '../src/contracts.ts'
 import type { FileExcerpt } from '../src/file-excerpt.ts'
 import { availableTools, modelTools, parseToolCall } from '../src/tools.ts'
+import { TraceRecorder } from '../src/trace.ts'
 
 const snapshot: SystemStatus = { sampledAt: '2026-01-01T00:00:00.000Z', cpuWindowMs: 500, cpuUsagePercent: 25, logicalCores: 4, memoryTotalBytes: 16 * 1024 ** 3, memoryFreeBytes: 8 * 1024 ** 3 }
 const call: ModelTurn = { content: '先查询状态。', calls: [{ id: 'call-test', type: 'function', function: { name: 'get_system_status', arguments: '{}' } }] }
@@ -403,4 +404,155 @@ test('file task enforces 5-round, 4-attempt and 2-excerpt budgets', async () => 
     /预算/,
   )
   assert.equal(searchCalls, 3)
+})
+
+test('runAgent with TraceRecorder separates model, tool, approval and recovery spans without overlap', async () => {
+  let now = 0
+  const recorder = new TraceRecorder({
+    taskId: 'trace-agent-1',
+    mode: 'model_files',
+    now: () => now,
+    startedAt: '2026-01-01T00:00:00.000Z',
+  })
+  const turns: ModelTurn[] = [
+    {
+      content: null,
+      finishReason: 'tool_calls',
+      usage: { status: 'available', promptTokens: 100, completionTokens: 20, totalTokens: 120 },
+      calls: [{ id: 's1', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }],
+    },
+    {
+      content: null,
+      finishReason: 'tool_calls',
+      usage: { status: 'available', promptTokens: 150, completionTokens: 25, totalTokens: 175 },
+      calls: [{ id: 'r1', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"notes/report.txt","startLine":0,"lineCount":5}' } }],
+    },
+    {
+      content: null,
+      finishReason: 'tool_calls',
+      usage: { status: 'available', promptTokens: 190, completionTokens: 25, totalTokens: 215 },
+      calls: [{ id: 'e1', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"notes/report.txt","startLine":1,"lineCount":2}' } }],
+    },
+    {
+      content: '已读取 report.txt 前两行。',
+      finishReason: 'stop',
+      usage: { status: 'available', promptTokens: 240, completionTokens: 30, totalTokens: 270 },
+      calls: [],
+    },
+  ]
+  const model: ModelClient = {
+    async next() {
+      now += 100
+      return turns.shift()!
+    },
+  }
+  const files: FileTask = {
+    async search() { now += 40; return sampleSearch },
+    async readExcerpt() { now += 35; return sampleExcerpt },
+    async confirmOutput() { now += 250 },
+  }
+  const result = await runAgent(
+    { taskId: 'trace-agent-1', text: '查找并读取 report.txt' },
+    model,
+    async () => snapshot,
+    new AbortController().signal,
+    () => {},
+    files,
+    recorder,
+  )
+  const trace = recorder.finish(result.state, result.stopReason ?? 'completed')
+  assert.equal(result.state, 'completed')
+  assert.equal(result.stopReason, 'completed')
+  assert.deepEqual(
+    trace.spans.map(span => `${span.kind}:${span.name}:${span.outcome}`),
+    [
+      'model:model.turn:ok',
+      'tool:tool.search_files:ok',
+      'approval:approval.search_output:ok',
+      'model:model.turn:ok',
+      'recovery:recovery.parse:recoverable_error',
+      'model:model.turn:ok',
+      'tool:tool.read_file_excerpt:ok',
+      'approval:approval.excerpt_output:ok',
+      'model:model.turn:ok',
+      'terminal:task.terminal:ok',
+    ],
+  )
+  assert.deepEqual(trace.totalsMs, { model: 400, tool: 75, approval: 500, recovery: 0 })
+  assert.equal(trace.rounds, 4)
+  assert.equal(trace.toolAttempts, 3)
+  assert.equal(trace.toolSuccesses, 2)
+  assert.equal(trace.recoverableErrors, 1)
+  assert.deepEqual(trace.usage, { status: 'available', promptTokens: 680, completionTokens: 100, totalTokens: 780 })
+  assert.equal(JSON.stringify(trace).includes('notes/report.txt'), false)
+  assert.equal(JSON.stringify(trace).includes('合成季度报告'), false)
+})
+
+test('runAgent attaches exact stopReason for approval_declined, budget_exhausted, invalid_tool_call and cancelled', async () => {
+  const files: FileTask = {
+    async search() { return sampleSearch },
+    async readExcerpt() { return sampleExcerpt },
+    async confirmOutput(output) {
+      if (output.kind === 'excerpt') throw new TaskCancelled('已拒绝回传正文。', 'approval_declined')
+    },
+  }
+
+  // approval_declined
+  await assert.rejects(
+    runAgent(
+      { taskId: 'stop-decline', text: '读取 report' },
+      scripted([
+        { content: null, calls: [{ id: 's1', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }] },
+        { content: null, calls: [{ id: 'e1', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"notes/report.txt","startLine":1,"lineCount":2}' } }] },
+      ]),
+      async () => snapshot,
+      new AbortController().signal,
+      () => {},
+      files,
+    ),
+    error => error instanceof TaskCancelled && error.stopReason === 'approval_declined',
+  )
+
+  // invalid_tool_call
+  await assert.rejects(
+    runAgent(
+      { taskId: 'stop-invalid', text: '非法工具' },
+      scripted([{ content: null, calls: [{ id: 'x1', type: 'function', function: { name: 'run_shell', arguments: '{}' } }] }]),
+      async () => snapshot,
+      new AbortController().signal,
+      () => {},
+      files,
+    ),
+    error => error instanceof TaskError && error.stopReason === 'invalid_tool_call',
+  )
+
+  // budget_exhausted
+  await assert.rejects(
+    runAgent(
+      { taskId: 'stop-budget', text: '超出预算' },
+      scripted([call, call, call]),
+      async () => snapshot,
+      new AbortController().signal,
+      () => {},
+    ),
+    error => error instanceof TaskError && error.stopReason === 'budget_exhausted',
+  )
+
+  // cancelled via AbortController
+  const controller = new AbortController()
+  const cancelRecorder = new TraceRecorder({ taskId: 'stop-cancel', mode: 'model_chat', now: () => 0 })
+  await assert.rejects(
+    runAgent(
+      { taskId: 'stop-cancel', text: '取消测试' },
+      { async next() { controller.abort(); return call } },
+      async () => snapshot,
+      controller.signal,
+      () => {},
+      undefined,
+      cancelRecorder,
+    ),
+  )
+  const cancelTrace = cancelRecorder.finish('cancelled', 'cancelled')
+  assert.equal(cancelTrace.stopReason, 'cancelled')
+  assert.equal(cancelTrace.spans[0]?.outcome, 'cancelled')
 })

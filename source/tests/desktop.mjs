@@ -14,6 +14,7 @@ const artifacts = join(root, 'test-results')
 mkdirSync(artifacts, { recursive: true })
 const requests = []
 let scenario = 'status'
+let includeUsage = true
 const fixture = await mkdtemp(join(tmpdir(), 'assistant-desktop-'))
 const searchRoot = join(fixture, 'synthetic-scope')
 await mkdir(join(searchRoot, 'notes'), { recursive: true })
@@ -59,8 +60,22 @@ const server = createServer(async (request, response) => {
   } else {
     message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-desktop-fixture', type: 'function', function: scenario === 'search' ? { name: 'search_files', arguments: '{"query":"report"}' } : { name: 'get_system_status', arguments: '{}' } }] }
   }
+  const usage = includeUsage
+    ? {
+        prompt_tokens: 140 + toolMessages.length * 45,
+        completion_tokens: 26 + toolMessages.length * 8,
+        total_tokens: 166 + toolMessages.length * 53,
+      }
+    : undefined
   response.writeHead(200, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify({ id: 'completion-fixture', object: 'chat.completion', created: 0, model: 'local-fixture', choices: [{ index: 0, message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] }))
+  response.end(JSON.stringify({
+    id: 'completion-fixture',
+    object: 'chat.completion',
+    created: 0,
+    model: 'local-fixture',
+    choices: [{ index: 0, message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }],
+    ...(usage ? { usage } : {}),
+  }))
 })
 await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
 const environment = { ...process.env, ASSISTANT_MODEL: 'local-fixture', ASSISTANT_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, ASSISTANT_API_KEY: 'local-test-only' }
@@ -310,16 +325,22 @@ try {
   })
   const timedOut = await fileTask('timeout-files')
   assert.equal(timedOut.state, 'failed')
+  assert.equal(timedOut.stopReason, 'timeout')
+  assert.equal(timedOut.trace?.stopReason, 'timeout')
   assert.ok(timedOut.text.includes('超时'))
   await application.evaluate(() => { AbortSignal.timeout = globalThis.originalTimeout; globalThis.resolveApproval({ response: 1 }) })
   assert.equal(requests.length, beforeTimeout)
   assert.equal((await localTask()).state, 'failed')
   pass('cancel and timeout release captured grants; late approval cannot continue; tasks cannot reenter')
 
-  for (scenario of ['refusal', 'text']) {
+  for (const [mode, expectedStop] of [['refusal', 'model_refusal'], ['text', 'model_error']]) {
+    scenario = mode
     await dialogs([1])
     await select()
-    assert.equal((await fileTask()).state, 'failed')
+    const failed = await fileTask(`fail-${mode}`)
+    assert.equal(failed.state, 'failed')
+    assert.equal(failed.stopReason, expectedStop)
+    assert.equal(failed.trace?.stopReason, expectedStop)
     assert.equal((await localTask()).state, 'failed')
   }
   pass('model refusal and text without file evidence are explicit failures')
@@ -370,8 +391,16 @@ try {
     assert.equal(excerptConfirmation.detail.includes(searchRoot), false)
     assert.equal(excerptConfirmation.detail.includes('synthetic-scope'), false)
     if (state === 'cancelled') {
+      assert.equal(result.stopReason, 'approval_declined')
+      assert.equal(result.trace?.stopReason, 'approval_declined')
       assert.equal(requests.slice(before).flatMap(item => item.messages).some(message => message.role === 'tool' && message.tool_call_id === 'call-excerpt-read'), false)
     } else {
+      assert.equal(result.stopReason, 'completed')
+      assert.equal(result.trace?.stopReason, 'completed')
+      assert.equal(result.trace?.rounds, 3)
+      assert.equal(result.trace?.toolAttempts, 2)
+      assert.equal(result.trace?.toolSuccesses, 2)
+      assert.deepEqual(result.trace?.usage, { status: 'available', promptTokens: 555, completionTokens: 102, totalTokens: 657 })
       assert.ok(result.excerpt)
       assert.equal(result.excerpt.path, 'notes/report-draft.txt')
       assert.equal(result.excerpt.startLine, 1)
@@ -382,6 +411,10 @@ try {
       assert.equal(JSON.stringify(requests.slice(before)).includes(searchRoot), false)
       assert.equal(JSON.stringify(requests.slice(before)).includes(fixture), false)
       assert.equal(JSON.stringify(requests.slice(before)).includes('synthetic-scope'), false)
+    }
+    const serializedTrace = JSON.stringify(result.trace)
+    for (const forbidden of [searchRoot, fixture, 'synthetic-scope', 'notes/report-draft.txt', 'report-draft.txt', '合成周报', 'local-test-only']) {
+      assert.equal(serializedTrace.includes(forbidden), false, `TaskResult.trace leaked: ${forbidden}`)
     }
   }
   pass('multi-step search -> excerpt chain enforces 3 native approvals and blocks declined excerpt return')
@@ -421,11 +454,55 @@ try {
   assert.equal(await page.locator('#file-excerpt-content img').count(), 0)
   assert.equal((await page.locator('#events li').last().textContent()).includes('未采集状态'), false)
   await page.screenshot({ path: join(artifacts, 'file-excerpt.png'), fullPage: true, animations: 'disabled' })
+  assert.equal(await page.locator('#trace-status').textContent(), '已完成')
+  assert.equal(await page.locator('#trace-status').getAttribute('data-stop-reason'), 'completed')
+  const durationText = await page.locator('#trace-duration').textContent()
+  assert.ok(durationText.includes('模型') && durationText.includes('工具') && durationText.includes('审批') && durationText.includes('自纠'))
+  assert.ok((await page.locator('#trace-counts').textContent()).includes('模型 3 轮 · 工具尝试 2 / 成功 2 / 自纠 0 次'))
+  const usageText = await page.locator('#trace-usage').textContent()
+  assert.ok(usageText.includes('输入 555 / 输出 102 / 合计 657'))
+  assert.ok(usageText.includes('Token 不等于精确费用'))
+  assert.equal(await page.locator('#trace-spans li').count(), 9)
+  const spansText = await page.locator('#trace-spans').textContent()
+  for (const forbidden of ['report-draft.txt', '合成周报', 'synthetic-scope', searchRoot]) {
+    assert.equal(spansText.includes(forbidden), false, `Trace spans UI leaked: ${forbidden}`)
+  }
+  await page.locator('#timeline-heading').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: join(artifacts, 'trace-eval.png'), fullPage: true, animations: 'disabled' })
+
+  await dialogs(['wait'])
+  await page.locator('#select-directory').click()
+  await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已选择'))
+  await page.locator('#file-mode').check()
+  await page.locator('#task-input').fill('测试进行中与拒绝观测状态')
+  await page.locator('#send').click()
+  await application.evaluate(async () => { await globalThis.dialogEntered })
+  assert.equal(await page.locator('#trace-status').textContent(), '运行中')
+  assert.equal(await page.locator('#trace-spans li').count(), 0)
+  await application.evaluate(() => globalThis.resolveApproval({ response: 0 }))
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已取消')
+  assert.equal(await page.locator('#trace-status').textContent(), '已拒绝发送')
+  assert.equal(await page.locator('#trace-status').getAttribute('data-stop-reason'), 'approval_declined')
+
+  includeUsage = false
+  scenario = 'status'
+  await page.locator('#file-mode').uncheck()
+  await page.locator('#task-input').fill('测试无 usage 返回场景')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(await page.locator('#trace-status').textContent(), '已完成')
+  assert.equal(await page.locator('#trace-usage').textContent(), '模型未返回 Token 用量')
+  includeUsage = true
+
   await page.locator('#inspect').click()
   await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(await page.locator('#file-results li').count(), 0)
+  assert.equal(await page.locator('#file-result-state').textContent(), '暂无文件查找结果')
   assert.equal(await page.locator('#file-excerpt-content').isVisible(), false)
   assert.equal(await page.locator('#file-excerpt-meta').textContent(), '暂无正文摘录')
+  assert.equal(await page.locator('#trace-usage').textContent(), '模型未返回 Token 用量')
   pass('excerpt panel renders markup as plain text, captures synthetic screenshot, and clears on new task')
+  pass('trace observability panel renders stopReason, phased durations, available/unavailable token usage, and zero-leak spans')
   scenario = 'status'
 
   await application.evaluate(() => { process.env.ASSISTANT_MODEL = 'local-fixture' })

@@ -20,6 +20,78 @@ export type TaskEvent = {
   taskId: string
   stage: 'model' | 'tool' | 'answer'
   message: string
+  durationMs?: number
+}
+
+export type StopReason =
+  | 'completed'
+  | 'cancelled'
+  | 'approval_declined'
+  | 'timeout'
+  | 'budget_exhausted'
+  | 'model_refusal'
+  | 'invalid_tool_call'
+  | 'tool_error'
+  | 'config_error'
+  | 'model_error'
+  | 'window_closed'
+
+export type TokenUsage =
+  | { status: 'available'; promptTokens: number; completionTokens: number; totalTokens: number }
+  | { status: 'unavailable' }
+
+export type TraceSpanKind = 'model' | 'tool' | 'approval' | 'recovery' | 'terminal'
+export type TraceSpanOutcome = 'ok' | 'recoverable_error' | 'declined' | 'error' | 'cancelled'
+export type TraceToolName = 'get_system_status' | 'search_files' | 'read_file_excerpt'
+export type TraceFinishReason = 'stop' | 'tool_calls' | 'refusal' | 'other'
+export type TaskMode = 'status_direct' | 'local_search' | 'model_chat' | 'model_files'
+
+export type TraceSpanMeta = {
+  resultCount?: number
+  scannedEntries?: number
+  partial?: boolean
+  truncated?: boolean
+  byteLength?: number
+  lineCount?: number
+  stopReason?: StopReason
+}
+
+export type TraceSpan = {
+  id: string
+  kind: TraceSpanKind
+  name: string
+  startMs: number
+  durationMs: number
+  outcome: TraceSpanOutcome
+  round?: number
+  toolName?: TraceToolName
+  errorCode?: string
+  finishReason?: TraceFinishReason
+  usage?: TokenUsage
+  meta?: TraceSpanMeta
+}
+
+export type TaskTrace = {
+  schemaVersion: 1
+  taskId: string
+  mode: TaskMode
+  startedAt: string
+  durationMs: number
+  state: 'completed' | 'failed' | 'cancelled'
+  stopReason: StopReason
+  rounds: number
+  toolAttempts: number
+  toolSuccesses: number
+  recoverableErrors: number
+  fatalErrors: number
+  usage: TokenUsage
+  totalsMs: {
+    model: number
+    tool: number
+    approval: number
+    recovery: number
+  }
+  spans: readonly TraceSpan[]
 }
 
 export type TaskRequest = { taskId: string; text: string }
@@ -29,6 +101,8 @@ export type TaskResult = {
   taskId: string
   state: 'completed' | 'failed' | 'cancelled'
   text: string
+  stopReason?: StopReason
+  trace?: TaskTrace
   snapshot?: SystemStatus
   search?: import('./file-search.ts').SearchResult
   excerpt?: import('./file-excerpt.ts').FileExcerpt
@@ -44,7 +118,13 @@ export type AssistantApi = {
   onEvent(listener: (event: TaskEvent) => void): () => void
 }
 
-export class TaskError extends Error {}
+export class TaskError extends Error {
+  readonly stopReason?: StopReason
+  constructor(message?: string, stopReason?: StopReason) {
+    super(message)
+    if (stopReason !== undefined) this.stopReason = stopReason
+  }
+}
 export class RecoverableToolError extends TaskError {
   readonly code: string
   constructor(code: string, message: string) {
@@ -52,7 +132,11 @@ export class RecoverableToolError extends TaskError {
     this.code = code
   }
 }
-export class TaskCancelled extends TaskError {}
+export class TaskCancelled extends TaskError {
+  constructor(message?: string, stopReason: StopReason = 'cancelled') {
+    super(message, stopReason)
+  }
+}
 
 export function parseTaskId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(value)) {

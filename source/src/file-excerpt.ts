@@ -32,12 +32,12 @@ const ALLOWED_KEYS = new Set(['path', 'startLine', 'lineCount'])
 
 function validateRelativePath(path: string): string[] {
   if (!path || path.trim() !== path || path.startsWith('/') || path.includes('\\') || isAbsolute(path) || /^[a-zA-Z]:/.test(path) || /[\x00-\x1f\x7f]/.test(path)) {
-    throw new TaskError('文件路径非法或超出授权范围。')
+    throw new TaskError('文件路径非法或超出授权范围。', 'invalid_tool_call')
   }
   const segments = path.split('/')
   for (const segment of segments) {
     if (!segment || segment === '.' || segment === '..' || excluded(segment)) {
-      throw new TaskError('文件路径包含不允许的段或越界路径。')
+      throw new TaskError('文件路径包含不允许的段或越界路径。', 'invalid_tool_call')
     }
   }
   return segments
@@ -46,7 +46,7 @@ function validateRelativePath(path: string): string[] {
 export function parseExcerptArgs(value: Record<string, unknown>): ExcerptArgs {
   for (const key of Object.keys(value)) {
     if (!ALLOWED_KEYS.has(key)) {
-      throw new TaskError('read_file_excerpt 只接受 path、startLine 和 lineCount 字段。')
+      throw new TaskError('read_file_excerpt 只接受 path、startLine 和 lineCount 字段。', 'invalid_tool_call')
     }
   }
   if (!('path' in value)) {
@@ -118,7 +118,7 @@ export async function readFileExcerpt(
   signal.throwIfAborted()
   const segments = validateRelativePath(args.path)
   if (!allowedPaths.has(args.path)) {
-    throw new TaskError('只能读取本任务 search_files 已返回的相对路径。')
+    throw new TaskError('只能读取本任务 search_files 已返回的相对路径。', 'invalid_tool_call')
   }
   if (!Number.isInteger(args.startLine) || args.startLine < 1) {
     throw new RecoverableToolError('INVALID_LINE_RANGE', 'startLine 必须是大于等于 1 的整数。')

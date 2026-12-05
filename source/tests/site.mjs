@@ -25,7 +25,7 @@ try {
   const page = await created
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  for (const name of ['index.html', '01-computer-status.html', '02-file-search.html', '03-file-excerpt.html', '04-trace-eval.html', '05-context-memory.html']) {
+  for (const name of ['index.html', '01-computer-status.html', '02-file-search.html', '03-file-excerpt.html', '04-trace-eval.html', '05-context-memory.html', '06-protocol-streaming.html']) {
     assert.ok(existsSync(join(docs, name)), `Missing static page: ${name}`)
     const url = pathToFileURL(join(docs, name)).href
     await page.goto(url)
@@ -47,15 +47,17 @@ try {
     }
     assert.ok(audit.sections.every(section => audit.toc.includes(section)), `Incomplete TOC: ${name}`)
     for (const snippet of audit.snippets) {
-      const chapterDir = name.startsWith('05-')
-        ? ['chapter-05']
-        : name.startsWith('04-')
-          ? ['chapter-04']
-          : name.startsWith('03-')
-            ? ['chapter-03']
-            : name.startsWith('02-')
-              ? ['chapter-02']
-              : []
+      const chapterDir = name.startsWith('06-')
+        ? ['chapter-06']
+        : name.startsWith('05-')
+          ? ['chapter-05']
+          : name.startsWith('04-')
+            ? ['chapter-04']
+            : name.startsWith('03-')
+              ? ['chapter-03']
+              : name.startsWith('02-')
+                ? ['chapter-02']
+                : []
       const snapshot = snippet.file.endsWith('.json')
         ? join(docs, 'code', ...chapterDir, snippet.file)
         : join(docs, 'code', ...chapterDir, `${snippet.file}.txt`)
@@ -79,7 +81,7 @@ try {
         assert.ok(await image.evaluate(async element => { await element.decode(); return element.complete && element.naturalWidth > 0 }))
         assert.ok(await image.isVisible())
       }
-      if (name.startsWith('02-') || name.startsWith('03-') || name.startsWith('04-') || name.startsWith('05-')) {
+      if (name.startsWith('02-') || name.startsWith('03-') || name.startsWith('04-') || name.startsWith('05-') || name.startsWith('06-')) {
         await page.locator('h1').scrollIntoViewIfNeeded()
         await page.screenshot({ path: join(artifacts, `chapter-${name.slice(0, 2)}-${width}.png`) })
       }

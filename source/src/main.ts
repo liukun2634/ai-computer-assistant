@@ -5,8 +5,10 @@ import { join } from 'node:path'
 import { CANCEL_CHANNEL, CLEAR_SESSION_CHANNEL, EVENT_CHANNEL, FILE_RUN_CHANNEL, RUN_CHANNEL, SEARCH_CHANNEL, SELECT_CHANNEL, SESSION_STATE_CHANNEL, STATUS_CHANNEL, TaskCancelled, TaskError, parseTaskId, parseTaskRequest } from './contracts.ts'
 import type { StopReason, TaskEvent, TaskMode, TaskResult } from './contracts.ts'
 import { runAgent } from './agent.ts'
-import { createChatModel, modelEndpoint } from './model.ts'
-import type { Message } from './model.ts'
+import { createModel, modelEndpoint } from './model.ts'
+import type { ModelConfig } from './model.ts'
+import { parseApiMode, parseStreamFlag } from './protocol.ts'
+import type { ApiMode, Message } from './protocol.ts'
 import { collectSystemStatus } from './system-status.ts'
 import { formatExcerptConfirmDetail, readFileExcerpt } from './file-excerpt.ts'
 import { normalizeSearchRoot, parseSearchQuery, searchFiles } from './file-search.ts'
@@ -78,6 +80,27 @@ async function confirmSend(
 
 function formatSessionNotice(context: ContextBuildResult): string {
   return `本次将附带最近 ${context.includedTurns} 轮历史（已裁剪 ${context.droppedTurns} 轮，约 ${context.estimatedChars} 字符 / 约 ${context.estimatedTokens} 估算 Token）；绝不含旧文件名、旧文件正文或旧目录授权。`
+}
+
+function loadModelConfig(): { config: ModelConfig; apiMode: ApiMode; stream: boolean } {
+  const apiMode = parseApiMode(process.env.ASSISTANT_API_MODE)
+  const stream = parseStreamFlag(process.env.ASSISTANT_STREAM)
+  return {
+    apiMode,
+    stream,
+    config: {
+      model: process.env.ASSISTANT_MODEL || '',
+      baseURL: process.env.ASSISTANT_BASE_URL || '',
+      apiKey: process.env.ASSISTANT_API_KEY || '',
+      apiMode,
+      stream,
+    },
+  }
+}
+
+function formatServiceTarget(endpoint: URL, apiMode: ApiMode, stream: boolean): string {
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
+  return `${endpoint.host}（${local ? '本机服务' : '网络服务'} · ${apiMode} · ${stream ? '流式' : '非流式'}）`
 }
 
 function commitCompletedTurn(
@@ -293,10 +316,10 @@ app.whenReady().then(async () => {
       const root = takeGrant()
       const allowedPaths = new Set<string>()
       let excerptCount = 0
-      const config = { model: process.env.ASSISTANT_MODEL || '', baseURL: process.env.ASSISTANT_BASE_URL || '', apiKey: process.env.ASSISTANT_API_KEY || '' }
+      const { config, apiMode, stream } = loadModelConfig()
+      trace.setProtocol({ apiMode, streamed: stream })
       const endpoint = modelEndpoint(config)
-      const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
-      const target = `${endpoint.host}（${local ? '本机服务' : '网络服务'}）`
+      const target = formatServiceTarget(endpoint, apiMode, stream)
       const useSession = request.useSession === true
       const context = useSession ? sessionStore.buildContext() : undefined
       const contextMeta = context
@@ -316,7 +339,7 @@ app.whenReady().then(async () => {
         contextMeta ? { meta: { context: contextMeta } } : undefined,
       )
       try {
-        await confirmSend(`第一次发送：${target}`, `本轮输入及工具说明将发送给上述服务。不会附加所选目录的绝对路径或名称。${historyNotice}\n输入（JSON 转义）：\n${JSON.stringify(request.text)}\n工具说明：\n${JSON.stringify(modelTools(true))}`, signal)
+        await confirmSend(`第一次发送：${target}`, `协议模式：${apiMode}（${stream ? '流式' : '非流式'}）。本轮输入及工具说明将发送给上述服务。不会附加所选目录的绝对路径或名称。${historyNotice}\n输入（JSON 转义）：\n${JSON.stringify(request.text)}\n工具说明：\n${JSON.stringify(modelTools(true))}`, signal)
       } catch (error) {
         if (error instanceof TaskCancelled) {
           approvalSpan.end(error.stopReason === 'approval_declined' ? 'declined' : 'cancelled')
@@ -328,7 +351,7 @@ app.whenReady().then(async () => {
         throw error
       }
       approvalSpan.end('ok')
-      const result = await runAgent(request, createChatModel(config, true), collectSystemStatus, signal, publish, {
+      const result = await runAgent(request, createModel(config, true), collectSystemStatus, signal, publish, {
         search: async (query, currentSignal) => {
           const searchResult = await searchFiles(root, query, currentSignal)
           for (const path of searchResult.paths) allowedPaths.add(path)
@@ -356,11 +379,8 @@ app.whenReady().then(async () => {
     const owner = mainWindow
     const startSessionEpoch = sessionEpoch
     return perform(request.taskId, 'model_chat', async (signal, trace) => {
-      const config = {
-        model: process.env.ASSISTANT_MODEL || '',
-        baseURL: process.env.ASSISTANT_BASE_URL || '',
-        apiKey: process.env.ASSISTANT_API_KEY || '',
-      }
+      const { config, apiMode, stream } = loadModelConfig()
+      trace.setProtocol({ apiMode, streamed: stream })
       const useSession = request.useSession === true
       let history: Message[] | undefined
       if (useSession) {
@@ -373,13 +393,12 @@ app.whenReady().then(async () => {
         trace.setContext(contextMeta)
         if (context.includedTurns > 0) {
           const endpoint = modelEndpoint(config)
-          const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
-          const target = `${endpoint.host}（${local ? '本机服务' : '网络服务'}）`
+          const target = formatServiceTarget(endpoint, apiMode, stream)
           const approvalSpan = trace.startSpan('approval', 'approval.initial_send', { meta: { context: contextMeta } })
           try {
             await confirmSend(
               `确认附带历史发送：${target}`,
-              `${formatSessionNotice(context)}\n本轮输入（JSON 转义）：\n${JSON.stringify(request.text)}`,
+              `协议模式：${apiMode}（${stream ? '流式' : '非流式'}）。${formatSessionNotice(context)}\n本轮输入（JSON 转义）：\n${JSON.stringify(request.text)}`,
               signal,
               '已拒绝发送，本次多轮对话未发送给模型服务。',
             )
@@ -399,7 +418,7 @@ app.whenReady().then(async () => {
       }
       const result = await runAgent(
         request,
-        createChatModel(config),
+        createModel(config),
         collectSystemStatus,
         signal,
         publish,

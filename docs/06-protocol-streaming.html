@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="给 AI 电脑助手抽出协议无关内部消息与工具模型，同时支持 OpenAI Chat Completions 与 Responses API，实现安全流式分片组装、工具轮次前导草稿不上屏缓冲、显式断流与取消失败以及 15 场景确定性离线 Eval。">
+  <title>第六章：协议适配与流式响应 · 从零开发 AI 电脑助手</title>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到正文</a>
+  <header class="site-header">
+    <a class="site-brand" href="index.html"><img class="brand-icon" src="assets/icons/monitor.svg" width="26" height="26" alt=""><span>从零开发 AI 电脑助手</span></a>
+    <a class="repo-link" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上为项目 Star（新标签页）"><img class="icon" src="assets/icons/star.svg" width="18" height="18" alt=""><span>Star on GitHub</span></a>
+  </header>
+  <div class="docs-layout article-layout">
+    <details class="sidebar" open data-responsive-nav>
+      <summary>文章目录 <img class="icon" src="assets/icons/chevron-down.svg" width="18" height="18" alt=""></summary>
+      <nav class="sidebar-content" aria-label="文章目录">
+        <p class="nav-heading">文档</p><a href="index.html">综述</a>
+        <p class="nav-heading">动手开发</p>
+        <a href="01-computer-status.html"><span class="nav-number">01</span><span class="nav-text">先让助手查一次内存<small class="nav-concept">Tool Calling · Agent 循环与 Harness</small></span></a>
+        <a href="02-file-search.html"><span class="nav-number">02</span><span class="nav-text">找文件，先把权限说清楚<small class="nav-concept">Tool Catalog · 权限边界与 HITL 审批</small></span></a>
+        <a href="03-file-excerpt.html"><span class="nav-number">03</span><span class="nav-text">读一小段正文，学会多步与自纠<small class="nav-concept">多步工具链 · 错误分层与提示注入边界</small></span></a>
+        <a href="04-trace-eval.html"><span class="nav-number">04</span><span class="nav-text">让每次调用可观测、可回归评测<small class="nav-concept">脱敏 Trace · Token 归因与离线 Eval</small></span></a>
+        <a href="05-context-memory.html"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
+        <a href="06-protocol-streaming.html" aria-current="page"><span class="nav-number">06</span><span class="nav-text">协议适配与流式响应<small class="nav-concept">Protocol Adapter · 流式组装与取消边界</small></span></a>
+        <p class="nav-heading">接下来探索</p>
+        <span class="nav-planned">MCP 外部工具与交付运维 <small>待更新</small></span>
+        <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
+      </nav>
+    </details>
+    <details class="page-toc" open data-responsive-toc>
+      <summary>本页内容</summary>
+      <nav aria-label="本页标题目录">
+        <a href="#why">一、为什么换协议不该重写 Agent</a>
+        <a href="#internal-model">二、协议无关内部模型与双向映射</a>
+        <a href="#structure">三、代码结构与本轮改动</a>
+        <a href="#stream-assembly">四、流式分片组装与畸形防御</a>
+        <a href="#safe-buffering">五、安全流式缓冲的真实取舍</a>
+        <a href="#parity-observability">六、双协议同权限边界与观测集成</a>
+        <a href="#eval-and-freeze">七、对比实验、15 场景 Eval 与冻结</a>
+        <a href="#run">八、运行命令与最终界面</a>
+      </nav>
+    </details>
+    <main class="docs-main article-main" id="main-content">
+      <nav class="breadcrumbs" aria-label="面包屑"><a href="index.html">文档</a><span aria-hidden="true">/</span><span>第六章</span></nav>
+      <article>
+        <p class="eyebrow">从零开发 AI 电脑助手 · 06</p>
+        <h1>第六章：协议适配与流式响应</h1>
+        <div class="intro">
+          <p>前五章已经把电脑助手的主干立了起来：只读系统状态采样、单次授权的文件名查找、受控正文摘录与可恢复自纠、白名单脱敏 Trace 与离线 Eval，以及主进程内存里的多轮上下文与原子裁剪。但翻开第五章代码里的 <code>import</code> 列表，会发现一条隐藏的硬耦合：<strong><code>ChatCompletionMessageParam</code> 和 <code>ChatCompletionTool</code> 直接渗透进了 <code>agent.ts</code>、<code>session.ts</code>、<code>tools.ts</code> 和 <code>eval-agent.ts</code>。</strong></p>
+          <p>只要想接入 OpenAI 的 Responses API（或者开启 SSE 流式响应），这条耦合就会立刻变成阻力：Responses API 把系统提示词拆到顶层 <code>instructions</code>，把工具调用与工具结果拆成独立的 <code>function_call</code> 和 <code>function_call_output</code> 条目，连 <code>usage</code> 字段名都从 <code>prompt_tokens</code> / <code>completion_tokens</code> 换成了 <code>input_tokens</code> / <code>output_tokens</code>；而一旦打开 <code>stream: true</code>，工具参数会碎成一连串 SSE 分片，半途断流、用户取消、工具轮次里夹带的前导草稿文字，都会把原本简单的单轮收发搅乱。</p>
+          <p>这一章把模型协议真正关进适配层：抽出协议无关的 <code>ConversationMessage</code> 与 <code>ToolDefinition</code>，把 Chat Completions 与 Responses API 的请求映射、响应解析和 SSE 分片组装（<code>ToolCallStreamAssembler</code>）集中放进 <code>src/protocol.ts</code> 和 <code>src/model.ts</code>；同时正面处理流式响应里的安全取舍——为什么工具轮次必须先缓冲再丢弃草稿、为什么 <code>firstChunkMs</code> 记的是上游首块到达耗时而不是零延迟首字渲染，以及如何保证切换任意协议和流式组合时，原有的目录授权、三次原生审批、预算上限与脱敏观测一寸不退。</p>
+          <p>本章起点为第五章冻结基线（<code>a5a7bb4</code>）：前五章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>、<code>a5a7bb4</code>）的历史代码快照、报告与截图全部只读冻结，不被本轮覆盖。</p>
+          <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 55 项单元测试、26 项 Electron 桌面检查与 15 场景离线 Eval 均基于本机 HTTP 模拟服务、可控时钟与临时合成目录，不包含外部真实模型或付费 API 实测。</p>
+        </div>
+
+        <section id="why">
+          <h2>一、为什么换一个模型协议，不该逼着我们重写 Agent</h2>
+          <p>前五章写得顺手，是因为整套项目默认只对接一种接口：<code>POST /v1/chat/completions</code>，而且 <code>stream</code> 始终是关闭的。当时直接借用了 OpenAI SDK 的 <code>ChatCompletionMessageParam</code> 作为内存消息类型、<code>ChatCompletionTool</code> 作为工具目录输出类型，省了定义内部类型的功夫。</p>
+          <p>可一旦要把协议切换成 <code>POST /v1/responses</code>，这种“省事”立刻露出了真实代价：</p>
+          <ul>
+            <li><strong>控制层被接口形状绑死</strong>：<code>agent.ts</code> 维护的多步循环、<code>session.ts</code> 里的工具配对校验与原子裁剪，本质上关心的是“系统指令、用户输入、助手调用了哪个工具、工具返回了什么结果”，根本不该关心传输层把系统提示叫 <code>role: 'system'</code> 还是顶层 <code>instructions</code>。</li>
+            <li><strong>工具目录泄露了 SDK 细节</strong>：<code>tools.ts</code> 注册的是只读工具的名称、说明和 JSON Schema，Chat Completions 要求多套一层 <code>{ type: 'function', function: { ... } }</code>，而 Responses API 是扁平的 <code>{ type: 'function', name, description, parameters, strict: true }</code>。</li>
+            <li><strong>流式传输放大了状态边界</strong>：非流式时一个 <code>await</code> 直接拿到完整 JSON；流式时一个工具调用的参数 <code>{"path":"notes/report.txt","startLine":1,"lineCount":2}</code> 可能被切成五六块 SSE 事件，甚至在工具轮次开始前，模型还会先吐出一句“我先帮你找一下……”。</li>
+          </ul>
+          <blockquote><p><strong>我：</strong>既然 SDK 同时带了 <code>client.chat.completions.create</code> 和 <code>client.responses.create</code>，直接在 <code>agent.ts</code> 里写 <code>if (apiMode === 'responses')</code> 分两条分支跑循环，不就能很快支持吗？</p><p><strong>AI：</strong>千万别把协议分支写进 <code>agent.ts</code> 或 <code>session.ts</code>。一旦控制循环分叉，预算计数、可恢复错误回传、三次原生审批、工具配对裁剪都得维护两份，稍微漏改一边就会出现“Chat 拦截了越权、Responses 放过去了”的权限漂移。正确做法是抽出协议无关的内部消息与工具类型，让 <code>agent.ts</code>、<code>session.ts</code>、<code>tools.ts</code> 彻底看不见 OpenAI SDK 类型，只由 <code>protocol.ts</code> 和 <code>model.ts</code> 负责翻译与流式组装。</p><p><strong>我：</strong>那开启流式后，应该每收到一个文本分片就直接渲染到聊天气泡里吧？</p><p><strong>AI：</strong>在带工具调用与人工审批的 Agent 里，直接把原始分片甩给界面会踩两个坑：一是工具轮次里模型常先吐“我先查一下……”再发 <code>tool_calls</code>，如果立刻上屏，一旦用户拒绝审批或工具失败，屏幕上就会留下半截孤立草稿；二是流中途断开或长度截断时，界面会残留半句残缺回答。更稳妥的做法是先在 <code>ToolCallStreamAssembler</code> 中做安全缓冲——工具轮确认有调用就整段丢弃前导草稿，只有最终纯文本回答轮确认完整结束才发出 <code>delta</code>，同时诚实区分“上游首块到达耗时 <code>firstChunkMs</code>”和“界面渲染时机”。</p></blockquote>
+          <p>把这轮要守住的工程边界收成清晰需求，沿着已有模块稳步演进：</p>
+          <div class="prompt"><p class="prompt-label">交给实现 Agent 的第六章需求</p><pre><code>在第五章冻结基线（a5a7bb4）上实现双协议适配与安全流式响应，不新增 npm 依赖：
+1. 新增 src/protocol.ts：定义协议无关的 ApiMode、ToolDefinition、ToolCall、ConversationMessage；提供 parseApiMode（chat|responses，默认 chat）与 parseStreamFlag（true|false|1|0，默认 false），非法配置直接抛 config_error，绝不静默回退；提供 toChatMessages / toChatTools 与 toResponsesRequest / toResponsesTools 映射。
+2. 解除控制层 SDK 耦合：tools.ts、session.ts、agent.ts 全部改用 protocol.ts 内部类型，不再导入 openai/resources/* 类型。
+3. 在 src/protocol.ts 实现 ToolCallStreamAssembler：兼容 Chat（按 index）与 Responses（按 output_index/item_id）分片组装，防御冲突 id/name、跨槽重复 call.id、64 KiB UTF-8 单参数上限、Responses 结束事件参数不一致；实现安全缓冲——工具轮丢弃前导草稿，仅无工具最终轮确认结束后再通过 onDelta 输出，并记录上游首块到达耗时 firstChunkMs。
+4. 在 src/model.ts 落地 4 种组合（chat/responses × 非流式/流式）：统一处理 refusal、缺终止事件（finish_reason / response.completed）、response.failed / incomplete / error、AbortSignal 中途取消与双协议 TokenUsage 归一化。
+5. 权限与观测等价：原生确认框展示 host + 协议模式 + 流式状态；单次目录授权、三次审批、allowedPaths 白名单、预算与多轮隐私隔离完全不变；TraceRecorder 以白名单记录 TaskTrace.protocol 与模型 Span 的 firstChunkMs。
+6. 补齐 tests/protocol.test.ts（含本机 HTTP 4 组合实测与断流/取消/畸形测试）、扩展 desktop.mjs 至 26 项检查并捕获 Responses 流式截图、扩展 eval-agent.ts 至 15 场景与第 4 项双协议/流式对照实验。</code></pre></div>
+        </section>
+
+        <section id="internal-model">
+          <h2>二、协议无关内部模型：把 <code>ConversationMessage</code> 与 <code>ToolDefinition</code> 抽出来</h2>
+          <p>架构解耦的关键，是先画一条干净的依赖红线：<strong>整个 <code>source/src/</code> 里，只有 <code>protocol.ts</code> 和 <code>model.ts</code> 允许接触 <code>openai</code> SDK。</strong>上层的 <code>tools.ts</code>、<code>session.ts</code>、<code>agent.ts</code>、<code>main.ts</code> 全部只面对我们自己定义的四个轻量类型：</p>
+          <pre><code class="language-typescript" data-source="src/protocol.ts">export type ApiMode = 'chat' | 'responses'
+
+export type ToolDefinition = {
+  name: string
+  description: string
+  parameters: Record&lt;string, unknown&gt;
+}
+
+export type ToolCall = {
+  id: string
+  type: 'function'
+  function: {
+    name: string
+    arguments: string
+  }
+}
+
+export type ConversationMessage =
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string }</code></pre>
+          <p>抽离之后的收益立刻可见：<code>session.ts</code> 里的 <code>validateToolPairing</code>、<code>pruneProtocolMessages</code> 与 <code>SessionStore</code> 一行业务逻辑都不用重写，因为它们操作的都是 <code>ConversationMessage</code>（别名 <code>Message</code>）；<code>tools.ts</code> 的 <code>modelTools(fileSearch)</code> 也只输出纯数据对象 <code>ToolDefinition[]</code>，彻底摆脱了嵌套的 <code>ChatCompletionTool</code> 壳子。</p>
+          <p>真正的协议差异全部沉淀在 <code>toChatMessages</code> / <code>toChatTools</code> 与 <code>toResponsesRequest</code> / <code>toResponsesTools</code> 四个纯函数里。把两种协议放在同一张表里对照，就能看清为什么必须用显式映射而不是“凑合兼容”：</p>
+          <div class="table-scroll"><table><thead><tr><th>维度</th><th>Chat Completions（<code>chat</code>）</th><th>Responses API（<code>responses</code>）</th></tr></thead><tbody>
+            <tr><td>HTTP 端点与 SDK 方法</td><td><code>POST /v1/chat/completions</code><br><code>client.chat.completions.create</code></td><td><code>POST /v1/responses</code><br><code>client.responses.create</code></td></tr>
+            <tr><td>系统指令（<code>system</code>）</td><td>保留在 <code>messages[]</code> 中的 <code>{ role: 'system', content }</code></td><td>提取并按 <code>\n\n</code> 拼成顶层 <code>instructions</code>（无系统消息时省略该键）</td></tr>
+            <tr><td>工具定义（<code>tools</code>）</td><td><code>{ type: 'function', function: { name, description, parameters, strict: true } }</code></td><td>扁平结构 <code>{ type: 'function', name, description, parameters, strict: true }</code></td></tr>
+            <tr><td>工具调用与工具结果</td><td>助手消息带 <code>tool_calls[]</code>，后接 <code>role: 'tool'</code>（关联 <code>tool_call_id</code>）</td><td>拆成平级 <code>input</code> 条目：<code>{ type: 'function_call', call_id, name, arguments }</code> 与 <code>{ type: 'function_call_output', call_id, output }</code></td></tr>
+            <tr><td>Token 用量字段</td><td><code>prompt_tokens</code> / <code>completion_tokens</code> / <code>total_tokens</code>（流式需加 <code>stream_options: { include_usage: true }</code>）</td><td><code>input_tokens</code> / <code>output_tokens</code> / <code>total_tokens</code>（随 <code>response.completed</code> 返回）</td></tr>
+            <tr><td>正常终止与拒答信号</td><td><code>finish_reason</code> 为 <code>stop</code> 或 <code>tool_calls</code>；拒答为 <code>refusal</code></td><td>响应 <code>status === 'completed'</code>（流式须收到 <code>response.completed</code>）；拒答为内容块 <code>refusal</code> 或 <code>response.refusal.delta/done</code></td></tr>
+          </tbody></table></div>
+          <p>看一眼 <code>src/protocol.ts</code> 中 <code>toResponsesTools</code> 和 <code>toResponsesRequest</code> 的实际映射逻辑：系统消息被单独抽到 <code>instructions</code>；当一条 <code>assistant</code> 消息同时携带文字和 <code>tool_calls</code> 时，非空文字转成 <code>message</code> 条目，每一个工具调用转成独立的 <code>function_call</code> 条目（并拒绝空 <code>id</code>/<code>name</code> 或非 <code>function</code> 类型）；每一条 <code>tool</code> 消息转成 <code>function_call_output</code>，并且只要出现未识别角色立刻抛 <code>config_error</code>，绝不静默丢弃消息：</p>
+          <pre><code class="language-typescript" data-source="src/protocol.ts">export function toResponsesTools(tools: readonly ToolDefinition[]): FunctionTool[] {
+  return tools.map(({ name, description, parameters }) =&gt; ({
+    type: 'function',
+    name,
+    description,
+    parameters,
+    strict: true,
+  }))
+}
+
+export function toResponsesRequest(messages: readonly ConversationMessage[]): ResponsesRequestPayload {
+  const systemParts: string[] = []
+  const input: ResponseInputItem[] = []
+  for (const message of messages) {
+    if (!message || typeof message !== 'object') {
+      throw new TaskError('消息格式无效。', 'config_error')
+    }
+    switch (message.role) {
+      case 'system':
+        systemParts.push(message.content)
+        break
+      case 'user':
+        input.push({ type: 'message', role: 'user', content: message.content })
+        break
+      case 'assistant': {
+        const calls = message.tool_calls
+        const hasCalls = Boolean(calls &amp;&amp; calls.length &gt; 0)
+        if (message.content !== null &amp;&amp; (message.content.length &gt; 0 || !hasCalls)) {
+          input.push({ type: 'message', role: 'assistant', content: message.content })
+        }
+        if (calls &amp;&amp; calls.length &gt; 0) {
+          for (const call of calls) {
+            if (call.type !== 'function') {
+              throw new TaskError('本版不支持这种工具类型。', 'invalid_tool_call')
+            }
+            if (!call.id.trim() || !call.function.name.trim()) {
+              throw new TaskError('工具调用缺少标识或名称。', 'invalid_tool_call')
+            }
+            input.push({
+              type: 'function_call',
+              call_id: call.id,
+              name: call.function.name,
+              arguments: call.function.arguments,
+            })
+          }
+        }
+        break
+      }
+      case 'tool':
+        if (!message.tool_call_id.trim()) {
+          throw new TaskError('工具结果缺少 tool_call_id。', 'config_error')
+        }
+        input.push({
+          type: 'function_call_output',
+          call_id: message.tool_call_id,
+          output: message.content,
+        })
+        break
+      default:
+        throw new TaskError('消息包含未识别的角色。', 'config_error')
+    }
+  }
+  const instructions = systemParts.length &gt; 0 ? systemParts.join('\n\n') : undefined
+  return instructions !== undefined ? { instructions, input } : { input }
+}</code></pre>
+          <p><code>toChatMessages</code> 与 <code>toChatTools</code> 则走完全对称的映射路径，同样验证角色与工具类型、同样保留 <code>strict: true</code>。无论上层怎么扩展新工具或多轮裁剪策略，两种协议永远拿到语义完全等价的输入。</p>
+        </section>
+
+        <section id="structure">
+          <h2>三、代码结构与这一轮改了哪些文件</h2>
+          <p>本章依然不引入新的第三方 npm 依赖（直接复用锁定的 OpenAI SDK 7.50.0）。全部 34 份源码、测试、脚本与配置模板快照，连同 15 场景离线 Eval 报告，独立保存在 <code>docs/code/chapter-06/</code>：</p>
+          <div class="table-scroll"><table><thead><tr><th>文件</th><th>本章职责与变更</th></tr></thead><tbody>
+            <tr><td><a href="code/chapter-06/src/protocol.ts.txt">src/protocol.ts（新增）</a></td><td>定义协议无关内部类型（<code>ApiMode</code>、<code>ToolDefinition</code>、<code>ToolCall</code>、<code>ConversationMessage</code>）、严格配置解析（<code>parseApiMode</code> / <code>parseStreamFlag</code>）、双向映射（<code>toChatMessages</code> / <code>toChatTools</code> / <code>toResponsesRequest</code> / <code>toResponsesTools</code>）与流式分片组装器 <code>ToolCallStreamAssembler</code>（含终态 <code>expectedFinishReason</code> 一致性校验）。</td></tr>
+            <tr><td><a href="code/chapter-06/src/model.ts.txt">src/model.ts</a></td><td>导出统一工厂 <code>createModel</code>（保留 <code>createChatModel</code> 兼容别名）与流终态校验函数 <code>finalizeChatStreamTurn</code> / <code>finalizeResponsesStreamTurn</code>，落地 Chat / Responses × 非流式 / 流式四种执行路径，统一校验 <code>status</code>、<code>finish_reason</code>、<code>refusal</code>、中断事件、<code>AbortSignal</code> 与 <code>TokenUsage</code>。</td></tr>
+            <tr><td><a href="code/chapter-06/src/tools.ts.txt">src/tools.ts</a></td><td>移除 OpenAI SDK 类型导入，<code>modelTools</code> 直接返回协议无关的 <code>ToolDefinition[]</code>；工具目录与参数解析规则保持不变。</td></tr>
+            <tr><td><a href="code/chapter-06/src/session.ts.txt">src/session.ts</a></td><td>改用 <code>protocol.ts</code> 的 <code>Message</code> 类型，与具体传输协议彻底解耦；工具配对校验、原子组裁剪与跨轮文件隐私隔离逻辑保持不变。</td></tr>
+            <tr><td><a href="code/chapter-06/src/agent.ts.txt">src/agent.ts</a></td><td>改用 <code>protocol.ts</code> 的 <code>Message</code> 类型；向 <code>model.next</code> 透传安全缓冲后的 <code>onDelta</code> 回调发出 <code>delta</code> 事件，并将 <code>apiMode</code>、<code>streamed</code> 与 <code>firstChunkMs</code> 记入模型 Span 元信息。</td></tr>
+            <tr><td><a href="code/chapter-06/src/contracts.ts.txt">src/contracts.ts</a></td><td>扩展 <code>TaskEvent.stage</code> 加入 <code>'delta'</code>；新增白名单结构 <code>TraceProtocolMeta</code>、<code>TaskTrace.protocol</code> 以及 <code>TraceSpanMeta.apiMode / streamed / firstChunkMs</code>。</td></tr>
+            <tr><td><a href="code/chapter-06/src/trace.ts.txt">src/trace.ts</a></td><td>新增 <code>sanitizeApiMode</code> 与 <code>sanitizeProtocolMeta</code>；<code>normalizeTokenUsage</code> 兼容 Responses 的 <code>input_tokens</code> / <code>output_tokens</code>；<code>TraceRecorder.setProtocol</code> 与 Span 聚合支持脱敏协议元数据与 <code>firstChunkMs</code>。</td></tr>
+            <tr><td><a href="code/chapter-06/src/main.ts.txt">src/main.ts</a></td><td>新增 <code>loadModelConfig</code> 与 <code>formatServiceTarget</code>；在 <code>RUN_CHANNEL</code> 与 <code>FILE_RUN_CHANNEL</code> 开头解析协议与流式开关、写入 <code>trace.setProtocol</code>，并在所有原生确认弹窗显式标明主机、协议模式与流式状态。</td></tr>
+            <tr><td><a href="code/chapter-06/src/renderer.ts.txt">src/renderer.ts</a>、<a href="code/chapter-06/src/index.html.txt">index.html</a></td><td>处理 <code>delta</code> 事件并在任务完成时收敛为单条纯文本 <code>.message.assistant</code> 气泡（失败或清空时立即销毁未完成流式气泡）；右侧观测区新增“协议模式”行并在模型 Span 中展示 <code>首块 N ms</code>。</td></tr>
+            <tr><td><a href="code/chapter-06/.env.example.txt">.env.example</a></td><td>补充 <code>ASSISTANT_API_MODE=chat</code> 与 <code>ASSISTANT_STREAM=false</code> 配置说明与默认值。</td></tr>
+            <tr><td><a href="code/chapter-06/scripts/eval-agent.ts.txt">scripts/eval-agent.ts</a>、<a href="code/chapter-06/06-eval-report.json">06-eval-report.json</a></td><td>扩充至 15 个确定性离线 Eval 场景，新增第 4 项对照实验 <code>protocolAndStreamingParity</code>（通过生产 <code>finalizeChatStreamTurn</code> / <code>finalizeResponsesStreamTurn</code> 验证断流拦截），真实注入全部 5 类敏感探针并对原始 <code>TaskTrace</code> 数组与报告 JSON 双重扫描 0 泄露。</td></tr>
+            <tr><td><a href="code/chapter-06/tests/protocol.test.ts.txt">tests/protocol.test.ts（新增）</a>、<a href="code/chapter-06/tests/file-excerpt.test.ts.txt">file-excerpt.test.ts</a>、<a href="code/chapter-06/tests/trace.test.ts.txt">trace.test.ts</a></td><td>新增 8 项协议与流式专项测试（配置快速失败、双向映射、组装器畸形防御、本机 HTTP 4 组合 SDK 一致性、断流/取消及时关闭连接/拒答/错误事件与 <code>finish_reason</code> 矛盾流 0 <code>onDelta</code> 校验），在 <code>file-excerpt.test.ts</code> 新增 1 项打开后句柄 <code>dev</code>/<code>ino</code> 同一性校验测试，并更新 <code>trace.test.ts</code> 校验协议脱敏与 15 场景 Eval。</td></tr>
+            <tr><td><a href="code/chapter-06/tests/desktop.mjs.txt">tests/desktop.mjs</a>、<a href="code/chapter-06/tests/site.mjs.txt">site.mjs</a></td><td>新增 2 项 Electron 桌面检查（Responses 流式多步摘录与三步确认、半途断流与非法环境变量快速失败）并捕获第六章截图；站点检查扩充至 7 页并核对 <code>chapter-06</code> 摘录。</td></tr>
+            <tr><td><a href="code/chapter-06/scripts/snapshot-chapter-05.mjs.txt">snapshot-chapter-05.mjs</a>、<a href="code/chapter-06/scripts/snapshot-chapter-06.mjs.txt">snapshot-chapter-06.mjs（新增）</a></td><td>第五章脚本已切换为只读核对 <code>a5a7bb4</code> 冻结哈希；新增第六章 34 份快照与截图逐字节校验、报告 JSON 合法性核对脚本。</td></tr>
+          </tbody></table></div>
+          <p>另外，<a href="code/chapter-06/src/file-excerpt.ts.txt">src/file-excerpt.ts</a> 在打开句柄后新增了 <code>dev</code>/<code>ino</code> 文件同一性核对（轻量防御，用于拦截打开前后的文件替换并始终关闭句柄，不宣称消除全部 TOCTOU）；其余既有模块（<a href="code/chapter-06/src/preload.ts.txt">src/preload.ts</a>、<a href="code/chapter-06/src/style.css.txt">src/style.css</a>、<a href="code/chapter-06/src/system-status.ts.txt">src/system-status.ts</a>、<a href="code/chapter-06/src/file-search.ts.txt">src/file-search.ts</a>、<a href="code/chapter-06/src/file-metadata.ts.txt">src/file-metadata.ts</a>）保持安全契约不变，一并纳入 34 份快照以便完整对照。</p>
+        </section>
+
+        <section id="stream-assembly">
+          <h2>四、流式分片组装：<code>ToolCallStreamAssembler</code> 怎样防住畸形与截断</h2>
+          <p>非流式响应把整条工具调用打包在单个 JSON 对象里；换成 SSE 流之后，一条工具调用会被拆散成多次推送，而且两种协议的分片结构还不一样：</p>
+          <ul>
+            <li><strong>Chat Completions 流式</strong>：每个 chunk 在 <code>choices[0].delta.tool_calls[]</code> 里携带 <code>index</code>；通常第 1 片给 <code>id</code>、<code>type: 'function'</code>、<code>function.name</code> 和开头几个参数字符，后面若干片只有 <code>index</code> 和 <code>function.arguments</code> 增量字符串，直到某个 chunk 给出 <code>finish_reason: 'tool_calls'</code>。</li>
+            <li><strong>Responses API 流式</strong>：先发 <code>response.output_item.added</code>（含 <code>output_index</code>、内部条目 <code>item.id</code>、调用号 <code>call_id</code> 与 <code>name</code>），再发一连串 <code>response.function_call_arguments.delta</code>（按 <code>output_index</code> + <code>item_id</code> 增量追加参数），接着发 <code>response.output_item.done</code>（携带完整条目），最后以 <code>response.completed</code> 收尾。</li>
+          </ul>
+          <p>如果只写一句简单的 <code>args += delta</code>，上游代理发错分片、恶意服务拼出超长参数、或者同一槽位半途换掉 <code>name</code>，都会把错误默默吞下去甚至撑爆内存。<code>ToolCallStreamAssembler</code> 把两套事件流统一收拢到按整数槽位索引的 <code>slots: Map&lt;number, ToolCallSlot&gt;</code>，并设了六道硬防线：</p>
+          <ol class="request-flow">
+            <li><strong>索引与条目绑定</strong>：拒绝负数或非安全整数索引；Responses 模式下维护 <code>itemIdToIndex</code> 双向绑定，同一 <code>output_index</code> 换了 <code>item_id</code> 或同一 <code>item_id</code> 跳到别的 <code>output_index</code> 立刻报错。</li>
+            <li><strong>冲突 <code>id</code> 与冲突 <code>name</code> 立即拒绝</strong>：同一槽位一旦绑定了 <code>id</code> 或 <code>name</code>，后续分片若试图改成不同值，直接抛致命 <code>invalid_tool_call</code>。</li>
+            <li><strong>跨槽重复 <code>call.id</code> 立即拒绝</strong>：维护 <code>callIdToIndex</code>，两个不同槽位声称同一个 <code>call.id</code> 会在收片阶段就被拦下，<code>finalize</code> 时再复检 <code>seenIds</code>。</li>
+            <li><strong>64 KiB 单参数 UTF-8 字节上限</strong>：每收到一段参数分片都用 <code>Buffer.byteLength(fragment, 'utf8')</code> 累计真实字节数，一旦超过 <code>MAX_TOOL_CALL_ARGUMENTS_BYTES = 64 * 1024</code> 立刻中断，防止中文等多字节字符绕过 <code>.length</code> 字符计数。</li>
+            <li><strong>Responses 结束事件一致性核对</strong>：收到 <code>response.output_item.done</code> 时，若流式已拼出增量参数且与结束事件里的完整 <code>item.arguments</code> 不一致，直接判定畸形分片失败。</li>
+            <li><strong>缺失终止事件与流中止显式失败</strong>：<code>runChatStreaming</code> 要求循环结束前必须见过合法 <code>finish_reason</code>（<code>stop</code> 或 <code>tool_calls</code>，遇到 <code>length</code> 等其他值立即报错），<code>runResponsesStreaming</code> 要求必须收到 <code>status === 'completed'</code> 的 <code>response.completed</code>（遇到 <code>response.failed</code>、<code>response.incomplete</code>、<code>error</code> 立即报错）；此外每块都检查 <code>signal.throwIfAborted()</code>。只要没见到干净的终止事件，绝不调用 <code>finalize</code>，直接以 <code>model_error</code> 失败。</li>
+          </ol>
+          <pre><code class="language-typescript" data-source="src/protocol.ts">  private bindCallId(slot: ToolCallSlot, id: string | undefined): void {
+    if (id === undefined || id === '') return
+    if (!id.trim()) {
+      throw new TaskError('流式工具调用标识无效。', 'invalid_tool_call')
+    }
+    if (slot.id !== undefined &amp;&amp; slot.id !== id) {
+      throw new TaskError('流式工具调用标识冲突。', 'invalid_tool_call')
+    }
+    const owner = this.callIdToIndex.get(id)
+    if (owner !== undefined &amp;&amp; owner !== slot.index) {
+      throw new TaskError('流式工具调用包含重复标识。', 'invalid_tool_call')
+    }
+    slot.id = id
+    this.callIdToIndex.set(id, slot.index)
+  }
+
+  private bindName(slot: ToolCallSlot, name: string | undefined): void {
+    if (name === undefined || name === '') return
+    if (!name.trim()) {
+      throw new TaskError('流式工具调用名称无效。', 'invalid_tool_call')
+    }
+    if (slot.name !== undefined &amp;&amp; slot.name !== name) {
+      throw new TaskError('流式工具调用名称冲突。', 'invalid_tool_call')
+    }
+    slot.name = name
+  }
+
+  private appendArguments(slot: ToolCallSlot, fragment: string | undefined): void {
+    if (fragment === undefined || fragment.length === 0) return
+    const fragmentBytes = Buffer.byteLength(fragment, 'utf8')
+    if (slot.argumentBytes + fragmentBytes &gt; this.maxArgumentsBytes) {
+      throw new TaskError('流式工具调用参数超过 64 KiB 限制。', 'invalid_tool_call')
+    }
+    slot.arguments += fragment
+    slot.argumentBytes += fragmentBytes
+  }</code></pre>
+          <p>在 Responses 模式下，<code>completeResponsesToolCall</code> 还会额外校验结束事件携带的参数是否与前面所有增量分片逐字节一致，同时兜底“服务端没发增量 delta、只在 <code>output_item.done</code> 给完整参数”的合法变体：</p>
+          <pre><code class="language-typescript" data-source="src/protocol.ts">  completeResponsesToolCall(outputIndex: number, item: ResponsesFunctionCallItem): void {
+    this.recordChunk()
+    const slot = this.getOrCreateSlot(outputIndex)
+    this.bindItemId(slot, item.id)
+    this.bindCallId(slot, item.call_id)
+    this.bindName(slot, item.name)
+    if (item.arguments !== undefined &amp;&amp; item.arguments.length &gt; 0) {
+      const doneBytes = Buffer.byteLength(item.arguments, 'utf8')
+      if (doneBytes &gt; this.maxArgumentsBytes) {
+        throw new TaskError('流式工具调用参数超过 64 KiB 限制。', 'invalid_tool_call')
+      }
+      if (slot.arguments.length === 0) {
+        slot.arguments = item.arguments
+        slot.argumentBytes = doneBytes
+      } else if (slot.arguments !== item.arguments) {
+        throw new TaskError('流式工具调用参数与结束事件不一致。', 'invalid_tool_call')
+      }
+    }
+  }</code></pre>
+          <p>这里还刻意保留了第三章建立的<strong>错误分层边界</strong>：如果 SSE 协议帧本身完全合法、只是模型拼出来的参数字符串缺了个右括号（比如 <code>{"query":</code>），组装器会正常交出 <code>arguments</code>，由 <code>tools.ts</code> 的 <code>parseToolCall</code> 抛出可恢复错误 <code>INVALID_JSON</code>，让模型在下一轮自己修正；而像槽位 ID 冲突、名称冲突、跨槽重复 ID 或超 64 KiB 属于协议帧畸形，直接在组装层以致命 <code>invalid_tool_call</code> 终止，0 次重试。</p>
+        </section>
+
+        <section id="safe-buffering">
+          <h2>五、安全流式缓冲：为什么不能“边吐字边跑工具”</h2>
+          <p>聊到流式响应，很多人第一反应是“打字机效果、越快把第一个字画到屏幕上越好”。在纯闲聊机器人里这没错，但在一个会调用本机工具、弹出人工审批框的桌面 Agent 里，<strong>无缓冲直接上屏会制造一整串真实故障</strong>：</p>
+          <ul>
+            <li><strong>工具轮次的前导草稿会提前泄露</strong>：许多模型在决定调用工具之前，会先顺手输出一句“我先帮你搜索文件名……”，紧接着才发出 <code>tool_calls</code>。如果边收边画到聊天区，用户先看到一条助手气泡，随后才弹出“是否允许发送给模型”的确认框；万一用户点“取消”或者工具执行报错，界面上已经挂着一句从未真正完成的半成品承诺。</li>
+            <li><strong>中途断流或取消会留下半截假回答</strong>：流式连接如果在说出第 2 句话时断掉、触发 <code>finish_reason: 'length'</code>、收到 <code>response.incomplete</code> / <code>response.failed</code>，或者用户点击了取消按钮，已经画出来的半句回答既没有完整结论也不能当作已完成任务，清理不干净就会把错误文本和正常回答混为一谈。</li>
+            <li><strong>多步工具链里无法预知本轮是不是最终回答</strong>：在收到第一个文本分片的那一刻，程序根本不知道 200 毫秒后同一轮流里会不会紧跟着冒出一个 <code>function_call</code> 事件。</li>
+          </ul>
+          <p>因此，本章在“首字立即可见”与“界面与状态机绝不脏污”之间做了一个明确、克制的工程取舍——<strong>按轮安全缓冲（Safe Streaming Buffering）</strong>：</p>
+          <ol class="request-flow">
+            <li>流进行期间，无论收到文本分片还是工具分片，<code>ToolCallStreamAssembler</code> 都会第一时间调用 <code>recordChunk()</code>，把<strong>上游首块到达耗时</strong>记进 <code>firstChunkMs</code>，同时把文本分片暂存进 <code>bufferedDeltas</code>，暂不向渲染进程派发。</li>
+            <li>只有整轮流收到合法终止信号（<code>finish_reason</code> 或 <code>response.completed</code>）且未触发取消时，才经生产终态校验函数（<code>finalizeChatStreamTurn</code> / <code>finalizeResponsesStreamTurn</code>）进入 <code>finalize(options)</code>。</li>
+            <li>在 <code>finalize</code> 里，先核对槽位完整性与 <code>expectedFinishReason</code> 一致性（例如 <code>finish_reason: 'tool_calls'</code> 必须有非空工具调用，<code>finish_reason: 'stop'</code> 不得混入工具调用，否则在派发任何 <code>delta</code> 之前直接以 <code>model_error</code> 失败）；确认 <code>calls.length &gt; 0</code> 时立刻清空 <code>bufferedDeltas</code> 并返回 <code>content: null</code>——<strong>工具轮次的前导草稿不上屏、不向界面派发</strong>。</li>
+            <li>只有当本轮所有终态校验全部通过、确认是无工具的最终回答轮且文本非空，<code>finalize</code> 才按原顺序把 <code>bufferedDeltas</code> 逐片回调给 <code>onDelta</code>，经 <code>agent.ts</code> 发出 <code>stage: 'delta'</code> 事件，由 <code>renderer.ts</code> 拼装并收敛成单条纯文本 <code>.message.assistant</code> 气泡。</li>
+          </ol>
+          <pre><code class="language-typescript" data-source="src/protocol.ts">  finalize(options?: {
+    onDelta?: ((chunk: string) =&gt; void) | undefined
+    expectedFinishReason?: 'stop' | 'tool_calls' | undefined
+  }): StreamAssembleResult {
+    const orderedSlots = [...this.slots.values()].sort((a, b) =&gt; a.index - b.index)
+    const calls: ToolCall[] = []
+    const seenIds = new Set&lt;string&gt;()
+
+    for (const slot of orderedSlots) {
+      if (!slot.id || !slot.id.trim()) {
+        throw new TaskError('流式工具调用缺少标识。', 'invalid_tool_call')
+      }
+      if (!slot.name || !slot.name.trim()) {
+        throw new TaskError('流式工具调用缺少名称。', 'invalid_tool_call')
+      }
+      if (seenIds.has(slot.id)) {
+        throw new TaskError('流式工具调用包含重复标识。', 'invalid_tool_call')
+      }
+      seenIds.add(slot.id)
+      calls.push({
+        id: slot.id,
+        type: 'function',
+        function: {
+          name: slot.name,
+          arguments: slot.arguments,
+        },
+      })
+    }
+
+    if (options?.expectedFinishReason === 'tool_calls' &amp;&amp; calls.length === 0) {
+      throw new TaskError('模型流式响应缺少工具调用内容。', 'model_error')
+    }
+    if (options?.expectedFinishReason === 'stop' &amp;&amp; calls.length &gt; 0) {
+      throw new TaskError('模型流式响应结束标记与工具调用冲突。', 'model_error')
+    }
+
+    if (calls.length &gt; 0) {
+      // Safe buffering: discard uncommitted draft text whenever the round invokes tools.
+      this.bufferedDeltas.length = 0
+      return {
+        content: null,
+        calls,
+        ...(this._firstChunkMs !== undefined ? { firstChunkMs: this._firstChunkMs } : {}),
+      }
+    }
+
+    const fullText = this.bufferedDeltas.join('')
+    if (fullText.trim().length &gt; 0 &amp;&amp; options?.onDelta) {
+      for (const chunk of this.bufferedDeltas) {
+        options.onDelta(chunk)
+      }
+    }
+
+    return {
+      content: fullText.length &gt; 0 ? fullText : null,
+      calls: [],
+      ...(this._firstChunkMs !== undefined ? { firstChunkMs: this._firstChunkMs } : {}),
+    }
+  }</code></pre>
+          <p>在渲染进程一侧，<code>src/renderer.ts</code> 收到 <code>stage: 'delta'</code> 后只维护一个 <code>streamingBubble</code>，全部经 <code>textContent</code> 纯文本拼接（绝不走 <code>innerHTML</code>），而且绝不把 <code>delta</code> 刷进右侧 <code>#events</code> 执行步骤列表；当 <code>TaskResult</code> 最终返回 <code>completed</code> 时，直接复用同一个 DOM 节点去掉 <code>streaming</code> 样式并定稿，避免界面出现重复气泡；一旦任务失败、取消或点击“清空会话”，立即移除 <code>streamingBubble</code>：</p>
+          <pre><code class="language-typescript" data-source="src/renderer.ts">function appendStreamingDelta(taskId: string, chunk: string): void {
+  if (!chunk) return
+  if (!streamingBubble || streamingBubble.taskId !== taskId) {
+    clearStreamingBubble()
+    messages.querySelector('.empty')?.remove()
+    const article = document.createElement('article')
+    article.className = 'message assistant streaming'
+    const heading = document.createElement('span')
+    heading.className = 'message-role'
+    heading.textContent = '助手'
+    const content = document.createElement('p')
+    content.textContent = chunk
+    article.append(heading, content)
+    messages.append(article)
+    streamingBubble = { taskId, article, content }
+  } else {
+    streamingBubble.content.textContent = (streamingBubble.content.textContent ?? '') + chunk
+  }
+  streamingBubble.article.scrollIntoView({ block: 'nearest' })
+}</code></pre>
+          <p class="reading-note">诚实口径说明：这种安全缓冲意味着<strong>用户看到正文气泡的时机在最终轮流式结束之后，而不是上游吐出第一个 Token 的瞬间</strong>。因此观测面板里记录的 <code>首块 N ms</code>（<code>firstChunkMs</code>）严格定义为主进程接收到上游模型服务首块 SSE 数据的时间差，用来诊断上游首响延迟，绝不把缓冲后的回放冒称为“零延迟首字渲染”。如果未来某版要为确定不带工具的纯文本模式做实时逐字上屏，也必须单独引入“未定稿状态条 + 断流撤销/灰显”交互，而不是拿工具链的安全性去换。</p>
+        </section>
+
+        <section id="parity-observability">
+          <h2>六、双协议同权限边界与可观测集成</h2>
+          <p>支持双协议之后，最容易被忽略的风险有两个：一是配置写错时默默退回旧协议，让人误以为跑在 Responses 流式下其实走了 Chat 非流式；二是新协议绕过了旧的确认框或脱敏规则。</p>
+          <h3>1. 配置快速失败，绝不静默回退</h3>
+          <p><code>src/protocol.ts</code> 里的 <code>parseApiMode</code> 与 <code>parseStreamFlag</code> 对环境变量做严格白名单解析：未设置或留空时取安全默认值（<code>chat</code> / <code>false</code>），其余只接受明确枚举；写错成 <code>completions</code>、<code>auto</code> 或 <code>yes</code>、<code>maybe</code> 时，直接抛出 <code>TaskError(..., 'config_error')</code>，在发出任何网络请求之前立刻终止：</p>
+          <pre><code class="language-typescript" data-source="src/protocol.ts">export function parseApiMode(value?: string): ApiMode {
+  if (value === undefined) return 'chat'
+  if (typeof value !== 'string') {
+    throw new TaskError('ASSISTANT_API_MODE 配置无效，仅支持 chat 或 responses。', 'config_error')
+  }
+  const normalized = value.trim().toLowerCase()
+  if (normalized === '') return 'chat'
+  if (normalized === 'chat' || normalized === 'responses') return normalized
+  throw new TaskError('ASSISTANT_API_MODE 配置无效，仅支持 chat 或 responses。', 'config_error')
+}
+
+export function parseStreamFlag(value?: boolean | string): boolean {
+  if (value === undefined) return false
+  if (typeof value === 'boolean') return value
+  if (typeof value !== 'string') {
+    throw new TaskError('ASSISTANT_STREAM 配置无效，仅支持 true、false、1 或 0。', 'config_error')
+  }
+  const normalized = value.trim().toLowerCase()
+  if (normalized === '' || normalized === 'false' || normalized === '0') return false
+  if (normalized === 'true' || normalized === '1') return true
+  throw new TaskError('ASSISTANT_STREAM 配置无效，仅支持 true、false、1 或 0。', 'config_error')
+}</code></pre>
+          <h3>2. 原生确认框透明标明协议与流式状态，权限边界一寸不退</h3>
+          <p>在 <code>src/main.ts</code> 中，无论是普通多轮对话还是 AI 文件任务，都先经 <code>loadModelConfig()</code> 校验配置，再通过 <code>formatServiceTarget</code> 把目标主机、本机/网络服务属性、协议模式（<code>chat</code> / <code>responses</code>）和传输方式（<code>流式</code> / <code>非流式</code>）一并写进原生确认弹窗的标题与详情：</p>
+          <pre><code class="language-typescript" data-source="src/main.ts">function loadModelConfig(): { config: ModelConfig; apiMode: ApiMode; stream: boolean } {
+  const apiMode = parseApiMode(process.env.ASSISTANT_API_MODE)
+  const stream = parseStreamFlag(process.env.ASSISTANT_STREAM)
+  return {
+    apiMode,
+    stream,
+    config: {
+      model: process.env.ASSISTANT_MODEL || '',
+      baseURL: process.env.ASSISTANT_BASE_URL || '',
+      apiKey: process.env.ASSISTANT_API_KEY || '',
+      apiMode,
+      stream,
+    },
+  }
+}
+
+function formatServiceTarget(endpoint: URL, apiMode: ApiMode, stream: boolean): string {
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
+  return `${endpoint.host}（${local ? '本机服务' : '网络服务'} · ${apiMode} · ${stream ? '流式' : '非流式'}）`
+}</code></pre>
+          <p>更重要的是，单次 5 分钟目录授权（<code>takeGrant</code>）、任务级路径白名单（<code>allowedPaths</code>）、三次原生外发审批（首次发送、回传搜索结果、回传正文摘录）、预算上限（文件任务 5 轮 / 4 尝试 / 3 成功 / 2 摘录）以及跨轮 <code>SessionStore</code> 文件脱敏，全部运行在 <code>ModelClient</code> 抽象之上。切换 <code>ASSISTANT_API_MODE</code> 或 <code>ASSISTANT_STREAM</code> 只改变如何和模型收发消息，不可能跳过任何一道安全门。</p>
+          <h3>3. 白名单脱敏观测与双协议 Token 归一化</h3>
+          <p><code>src/trace.ts</code> 延续第四、五章的字段白名单原则：新增的 <code>TaskTrace.protocol</code> 只接受 <code>apiMode: 'chat' | 'responses'</code> 与布尔值 <code>streamed</code>，模型 Span 里的 <code>firstChunkMs</code> 只接受非负安全整数；即便调用方误塞入 <code>baseURL</code>、请求头或原始路径，也会在 <code>sanitizeProtocolMeta</code> 和 <code>sanitizeSpanMeta</code> 中直接剥离。同时，<code>normalizeTokenUsage</code> 统一兼容 Chat 的 <code>prompt_tokens</code> / <code>completion_tokens</code> 与 Responses 的 <code>input_tokens</code> / <code>output_tokens</code>，只要任一轮次缺失用量，整任务依然诚实标为 <code>unavailable</code>：</p>
+          <pre><code class="language-typescript" data-source="src/trace.ts">export function sanitizeProtocolMeta(raw: TraceProtocolMeta | undefined): TraceProtocolMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const apiMode = sanitizeApiMode(raw.apiMode)
+  if (apiMode === undefined || typeof raw.streamed !== 'boolean') return undefined
+  return Object.freeze({ apiMode, streamed: raw.streamed })
+}
+
+function sanitizeSpanName(kind: TraceSpanKind, name: string): string {
+  return ALLOWED_SPAN_NAMES.has(name) ? name : `${kind}.step`
+}
+
+export function normalizeTokenUsage(value: unknown): TokenUsage {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { status: 'unavailable' }
+  }
+  const raw = value as Record&lt;string, unknown&gt;
+  if (raw.status === 'unavailable') return { status: 'unavailable' }
+  const promptTokens = nonNegativeInt(raw.promptTokens ?? raw.prompt_tokens ?? raw.input_tokens)
+  const completionTokens = nonNegativeInt(raw.completionTokens ?? raw.completion_tokens ?? raw.output_tokens)
+  const totalTokens = nonNegativeInt(raw.totalTokens ?? raw.total_tokens)
+  if (promptTokens === undefined || completionTokens === undefined || totalTokens === undefined) {
+    return { status: 'unavailable' }
+  }
+  return { status: 'available', promptTokens, completionTokens, totalTokens }
+}</code></pre>
+        </section>
+
+        <section id="eval-and-freeze">
+          <h2>七、对比实验、15 场景离线 Eval 与前五章历史冻结</h2>
+          <p>协议适配和流式组装最怕“纸面觉得等价，一过真实 SDK 就踩字段差异”。本章同时在两层验证了双协议与流式行为：</p>
+          <ul>
+            <li><strong>本机 HTTP 真实 OpenAI SDK 4 组合实测（<code>tests/protocol.test.ts</code>）</strong>：启动本机临时 HTTP 服务，让真实 <code>new OpenAI(...)</code> 客户端分别跑完 <code>chat × 非流式</code>、<code>chat × 流式</code>、<code>responses × 非流式</code>、<code>responses × 流式</code> 四种组合的多步文件摘录链。四组全部走完 3 轮请求、相同工具顺序（<code>search_files → read_file_excerpt</code>）、相同审批序列与相同汇总 Token（<code>450 / 90 / 540</code>）；在摘录审批点拒绝时，四组都在第 2 轮后立刻以 <code>approval_declined</code> 停止且 0 条 <code>delta</code> 派发；同时专项验证了两种协议的半途断流（缺 <code>finish_reason</code> / 缺 <code>response.completed</code>）、<code>AbortSignal</code> 流中取消（断言服务端在 1 秒内真实收到连接关闭事件）、流式拒答（<code>model_refusal</code>）、错误终止事件（<code>response.failed</code> / <code>response.incomplete</code> / <code>error</code> / <code>finish_reason: 'length'</code>）、异常 <code>finish_reason</code> 矛盾流（如 <code>tool_calls</code> 无工具槽或 <code>stop</code> 含工具槽时 0 次 <code>onDelta</code> 派发）、流式 <code>INVALID_JSON</code> 可恢复自纠与畸形分片 0 重试拦截。</li>
+            <li><strong>15 场景确定性离线 Eval 与第 4 项对照实验（<code>scripts/eval-agent.ts</code>）</strong>：复用生产 <code>runAgent</code>、<code>toChatMessages</code> / <code>toResponsesRequest</code>、<code>ToolCallStreamAssembler</code> 以及 <code>finalizeChatStreamTurn</code> / <code>finalizeResponsesStreamTurn</code>，把双协议映射、安全缓冲工具轮次前导草稿不上屏、<code>firstChunkMs ≤ durationMs</code>、经生产终态校验的半途断流显式失败与畸形分片防御纳入自动化回归。</li>
+          </ul>
+          <p>下面是本次实际生成的 <a href="code/chapter-06/06-eval-report.json">06-eval-report.json</a> 中 <code>protocolAndStreamingParity</code> 实验片段：</p>
+          <pre><code class="language-json" data-source="06-eval-report.json">    "protocolAndStreamingParity": {
+      "passed": true,
+      "description": "验证协议无关内部消息向 Chat Completions 与 Responses API 的等价映射、安全流式缓冲（工具轮次前导草稿不上屏，记录上游首块到达耗时 firstChunkMs 并与总模型耗时区分）、经生产终态校验的流式中断显式失败以及畸形分片防御。",
+      "protocolMapping": {
+        "chatMessageRoles": [
+          "system",
+          "user",
+          "assistant",
+          "tool",
+          "assistant",
+          "tool"
+        ],
+        "responsesInstructionsExtracted": true,
+        "responsesInputItemTypes": [
+          "message",
+          "function_call",
+          "function_call_output",
+          "function_call",
+          "function_call_output"
+        ],
+        "toolCountParity": true
+      },
+      "streamingBuffering": {
+        "toolRoundDeltaCount": 0,
+        "finalRoundDeltaCount": 3,
+        "modelSpanFirstChunkMs": [
+          15,
+          18,
+          12
+        ],
+        "modelSpanDurationMs": [
+          60,
+          60,
+          40
+        ],
+        "firstChunkAlwaysLeqDuration": true
+      },
+      "truncatedStream": {
+        "state": "failed",
+        "stopReason": "model_error",
+        "leakedDeltaCount": 0
+      },
+      "malformedStreamDefenses": {
+        "conflictIdBlocked": true,
+        "conflictNameBlocked": true,
+        "duplicateIdBlocked": true,
+        "oversizedArgsBlocked": true
+      }
+    }</code></pre>
+          <p>第六章新增的 3 个离线 Eval 场景（编号 13～15，与前五章 12 个场景合计 <strong>15/15 全部通过</strong>）分别覆盖以下核心不变量：</p>
+          <div class="table-scroll"><table><thead><tr><th>新增场景 ID</th><th>验证目标</th><th>预期 / 实际 <code>stopReason</code></th><th>关键观测结果</th></tr></thead><tbody>
+            <tr><td><code>protocol-responses-parity</code></td><td>Responses 映射多步文件摘录与 Chat 基准逐项对照</td><td><code>completed</code></td><td>工具顺序、审批序列、聚合 Token（<code>570 / 72 / 642</code>）与终态完全一致；每轮均正确提取 <code>instructions</code> 并生成配对 <code>function_call</code> / <code>function_call_output</code></td></tr>
+            <tr><td><code>streaming-tool-round-no-leak</code></td><td>流式工具轮次前导草稿不上屏（不向界面派发）与 <code>firstChunkMs</code> 记录</td><td><code>completed</code></td><td>前 2 轮工具调用期间 0 条 <code>delta</code>，仅第 3 轮发出 3 条 <code>delta</code> 且拼接等于终答；三轮模型 Span 确定性记录 <code>firstChunkMs: [15, 18, 12]</code></td></tr>
+            <tr><td><code>streaming-truncated-fails</code></td><td>流式响应缺终止事件经生产终态校验显式失败</td><td><code>model_error</code></td><td>0 条 <code>delta</code> 派发，<code>fatalErrors: 1</code>，失败 Trace 仍准确保留 <code>protocol: { apiMode: 'responses', streamed: true }</code></td></tr>
+          </tbody></table></div>
+          <p>前五章保留的三项对照实验（受控退化 <code>15 vs 12</code>、可控时钟延迟归因与部分 <code>usage</code> 边界、朴素切片 vs 原子裁剪）继续全部通过；全部 5 类合成敏感探针（prompt 文本、文件正文、相对路径、Windows 绝对路径前缀、凭据令牌）均真实注入对话输入边界及 <code>TraceRecorder</code> 扩展字段，并对全部 41 份原始 <code>TaskTrace</code> 与最终序列化 JSON 报告双重扫描 0 泄露。</p>
+          <h3>本轮全量验证结果与能力边界</h3>
+          <ul>
+            <li><strong>55 项 Node 单元测试</strong>：原 46 项 + 本章新增 9 项（<code>tests/protocol.test.ts</code> 8 项，覆盖配置快速失败、双向协议映射、<code>ToolCallStreamAssembler</code> 组装与 64 KiB UTF-8/冲突/重复/不一致防御、本机 HTTP 4 组合 SDK 一致性、断流/取消及时关闭连接/拒答/流式自纠/错误终止事件以及异常 <code>finish_reason</code> 矛盾流 0 <code>onDelta</code>；<code>tests/file-excerpt.test.ts</code> 新增 1 项打开后句柄 <code>dev</code>/<code>ino</code> 同一性校验），并更新 <code>tests/trace.test.ts</code> 校验协议字段白名单脱敏与 15 场景 Eval。</li>
+            <li><strong>26 项 Electron 桌面检查</strong>：原 24 项 + 本章新增 2 项（Responses 流式多步文件摘录完整通过 3 次原生确认、确认框显示 <code>host</code>/<code>responses</code>/<code>流式</code>、单条纯文本气泡且工具轮次前导草稿不上屏、右侧观测展示 <code>协议：responses · 流式</code> 与每轮 <code>首块 N ms</code> 且 0 敏感泄露；半途断流以 <code>model_error</code> 失败且不留半截已完成气泡，非法 <code>ASSISTANT_API_MODE</code> / <code>ASSISTANT_STREAM</code> 环境变量 0 请求快速失败）。</li>
+            <li><strong>15 项离线确定性 Eval 场景</strong> + 4 项对照实验 + 5 类脱敏探针原始 Trace 与报告双重 0 泄露审计。</li>
+            <li><strong>7 个静态页面</strong>（首页 + 六章）的本地链接、TOC、代码摘录、可见图片与 320 / 390 / 1440 三宽度布局校验。</li>
+          </ul>
+          <p class="reading-note">能力边界说明：安全流式缓冲在最终轮确认完整结束后才输出 <code>delta</code>，因此界面不是“边生成边逐字吐出”，<code>firstChunkMs</code> 只衡量上游首块到达耗时；本轮 4 组合实测运行在本机 HTTP 模拟服务端，不同云厂商或本地推理引擎对 Responses API 事件子集、<code>stream_options</code>、断网重连及超长 SSE 帧的细节差异，仍需对接目标真实服务单独验证。</p>
+          <h3>前五章历史证据均保持只读冻结</h3>
+          <ul>
+            <li><strong>第一章（<code>472736a</code>）</strong>：<code>docs/code/src/*.txt</code> 与 <code>01-iteration-trace.json</code> 保持冻结，由 <code>node source/scripts/replay-chapter.ts</code> 在内存编译核对。</li>
+            <li><strong>第二章（<code>511b72d</code>）</strong>：<code>docs/code/chapter-02/**</code>（20 份快照）与 <code>02-file-search.png</code> 由 <code>node source/scripts/snapshot-chapter-02.mjs --check</code> 只读核对哈希。</li>
+            <li><strong>第三章（<code>a7381b8</code>）</strong>：<code>docs/code/chapter-03/**</code>（23 份快照）与 <code>03-file-excerpt.png</code> 由 <code>node source/scripts/snapshot-chapter-03.mjs --check</code> 只读核对哈希。</li>
+            <li><strong>第四章（<code>a6727d1</code>）</strong>：<code>docs/code/chapter-04/**</code>（27 份快照）、<code>04-eval-report.json</code> 与 <code>04-trace-eval.png</code> 由 <code>node source/scripts/snapshot-chapter-04.mjs --check</code> 只读核对哈希。</li>
+            <li><strong>第五章（<code>a5a7bb4</code>）</strong>：<code>docs/code/chapter-05/**</code>（30 份快照）、<code>05-eval-report.json</code> 与 <code>05-context-memory.png</code> 在修改任何第六章源码前已先冻结，由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 只读核对哈希，绝不再被覆盖。</li>
+            <li><strong>第六章（当前）</strong>：34 份代码快照、<code>06-eval-report.json</code> 与 <code>06-protocol-streaming.png</code> 独立保存在 <code>docs/code/chapter-06/</code> 和 <code>docs/assets/06-protocol-streaming.png</code>，由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 逐字节核对快照与截图并校验报告 JSON 合法性（报告确定性由 <code>node source/scripts/eval-agent.ts --check</code> 独立校验）。</li>
+          </ul>
+        </section>
+
+        <section id="run">
+          <h2>八、运行命令与最终界面</h2>
+          <p>在 <code>source/.env</code> 中可按目标服务端能力选择协议与流式开关（环境变量优先于 <code>.env</code>，修改后重启应用生效；传入未支持的值会直接以 <code>config_error</code> 停止，不静默降级）：</p>
+          <pre><code class="language-ini" data-source=".env.example">ASSISTANT_MODEL=
+ASSISTANT_BASE_URL=https://api.openai.com/v1
+ASSISTANT_API_KEY=
+# 协议模式：可选 chat（默认）或 responses
+ASSISTANT_API_MODE=chat
+# 安全流式接收：可选 false（默认）或 true
+ASSISTANT_STREAM=false</code></pre>
+          <div class="table-scroll"><table><thead><tr><th>配置项</th><th>允许值</th><th>默认值与边界说明</th></tr></thead><tbody>
+            <tr><td><code>ASSISTANT_API_MODE</code></td><td><code>chat</code>、<code>responses</code>（不区分大小写）</td><td>默认 <code>chat</code>；需与服务端实际开放的端点一致，其他取值直接抛 <code>config_error</code>。</td></tr>
+            <tr><td><code>ASSISTANT_STREAM</code></td><td><code>false</code>、<code>0</code>、<code>true</code>、<code>1</code>（不区分大小写）</td><td>默认 <code>false</code>；开启后启用安全缓冲流式接收并记录上游首块到达耗时 <code>firstChunkMs</code>，其他取值直接抛 <code>config_error</code>。</td></tr>
+          </tbody></table></div>
+          <p>在仓库根目录依次执行下列命令，可完整复现本章的类型检查、55 项单元测试、26 项 Electron 桌面检查、15 场景离线 Eval、六章快照与回放校验以及 7 页静态站点校验（需要 Node.js 22.18 或以上）：</p>
+          <pre><code class="language-powershell">npm --prefix source ci
+npm --prefix source run typecheck
+npm --prefix source test
+npm --prefix source run test:desktop
+node source/scripts/eval-agent.ts
+node source/scripts/eval-agent.ts --check
+node source/scripts/replay-chapter.ts
+node source/scripts/snapshot-chapter-02.mjs --check
+node source/scripts/snapshot-chapter-03.mjs --check
+node source/scripts/snapshot-chapter-04.mjs --check
+node source/scripts/snapshot-chapter-05.mjs --check
+node source/scripts/snapshot-chapter-06.mjs --check
+node source/tests/site.mjs
+npm --prefix source start</code></pre>
+          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 在 <code>ASSISTANT_API_MODE=responses</code> 与 <code>ASSISTANT_STREAM=true</code> 组合下实际捕获的 Electron 窗口截图，使用本机 Responses SSE 模拟服务与临时合成夹具。左侧会话区展示了用户指令与收敛后的单条纯文本助手最终回复（第 1 轮工具调用期间由模拟服务发出的前导草稿被安全缓冲丢弃未上屏，正文中的 <code>&lt;img src=x onerror=alert(1)&gt;</code> 亦严格按纯文本显示）；右侧已滚动至“任务过程”脱敏观测区（顶端边缘仅露出上方“文件内容摘录”预览的末三行，“文件查找”区域位于视口上方），清晰展示了 <code>协议：responses · 流式</code>、分阶段耗时、执行统计（<code>模型 3 轮 · 工具尝试 2 / 成功 2 / 自纠 0 次</code>）、三轮聚合 Token（<code>输入 555 / 输出 102 / 合计 657</code>）以及视口内可见的前 7 条脱敏步骤跨度（含前两轮附带 <code>首块 N ms</code> 的 <code>[模型] model.turn</code> 与搜索/摘录工具及审批跨度；完整的 9 条跨度——含第 3 轮模型与终态——以及“文件查找”与完整“文件内容摘录”面板状态均由桌面自动化测试 <code>tests/desktop.mjs</code> 断言校验）：</p>
+          <figure id="final-interface">
+            <a href="assets/06-protocol-streaming.png"><img src="assets/06-protocol-streaming.png" width="1084" height="761" alt="第六章 Electron 测试截图：在 Responses 流式协议下完成多步文件查找与正文摘录，左侧会话区展示流式多步最终纯文本回复气泡，右侧已滚动至任务过程区并展示协议模式 responses · 流式、分阶段耗时、聚合 Token 用量与部分脱敏步骤跨度" loading="lazy"></a>
+            <figcaption>实际 Electron 桌面测试截图；使用本机 Responses 流式模拟服务与临时合成夹具，三次原生确认由测试脚本预设，未验证外部真实模型或访问真实用户目录。图中右侧已滚动至“任务过程”区，完整 9 条步骤跨度与上方文件查找/摘录面板状态由桌面自动化测试断言校验；不含本机绝对路径、真实凭据或用户隐私内容。点击查看大图。</figcaption>
+          </figure>
+        </section>
+
+        <footer>
+          <h3>继续查阅</h3>
+          <ul>
+            <li><a href="code/chapter-06/06-eval-report.json">本章离线 Eval 完整 JSON 报告</a>：查看 15 个确定性场景、双协议与安全流式对照实验及 0 泄露脱敏审计结果。</li>
+            <li><a href="code/chapter-06/src/protocol.ts.txt">src/protocol.ts 完整源码快照</a>：对照阅读协议无关内部模型、Chat/Responses 双向映射与 <code>ToolCallStreamAssembler</code> 实现。</li>
+          </ul>
+          <p><a href="05-context-memory.html">回到第五章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+        </footer>
+      </article>
+    </main>
+  </div>
+</body>
+</html>

@@ -6,6 +6,7 @@ import type {
   TokenUsage,
   TraceContextMeta,
   TraceFinishReason,
+  TraceProtocolMeta,
   TraceSpan,
   TraceSpanKind,
   TraceSpanMeta,
@@ -18,6 +19,7 @@ export const DEFAULT_TRACE_CAPACITY = 20
 
 const ALLOWED_TOOL_NAMES = new Set<TraceToolName>(['get_system_status', 'search_files', 'read_file_excerpt'])
 const ALLOWED_FINISH_REASONS = new Set<TraceFinishReason>(['stop', 'tool_calls', 'refusal', 'other'])
+const ALLOWED_API_MODES = new Set<'chat' | 'responses'>(['chat', 'responses'])
 const ALLOWED_STOP_REASONS = new Set<StopReason>([
   'completed',
   'cancelled',
@@ -82,6 +84,19 @@ export function sanitizeErrorCode(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Z0-9_]{1,48}$/.test(value) ? value : undefined
 }
 
+export function sanitizeApiMode(value: unknown): 'chat' | 'responses' | undefined {
+  return typeof value === 'string' && ALLOWED_API_MODES.has(value as 'chat' | 'responses')
+    ? (value as 'chat' | 'responses')
+    : undefined
+}
+
+export function sanitizeProtocolMeta(raw: TraceProtocolMeta | undefined): TraceProtocolMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const apiMode = sanitizeApiMode(raw.apiMode)
+  if (apiMode === undefined || typeof raw.streamed !== 'boolean') return undefined
+  return Object.freeze({ apiMode, streamed: raw.streamed })
+}
+
 function sanitizeSpanName(kind: TraceSpanKind, name: string): string {
   return ALLOWED_SPAN_NAMES.has(name) ? name : `${kind}.step`
 }
@@ -92,8 +107,8 @@ export function normalizeTokenUsage(value: unknown): TokenUsage {
   }
   const raw = value as Record<string, unknown>
   if (raw.status === 'unavailable') return { status: 'unavailable' }
-  const promptTokens = nonNegativeInt(raw.promptTokens ?? raw.prompt_tokens)
-  const completionTokens = nonNegativeInt(raw.completionTokens ?? raw.completion_tokens)
+  const promptTokens = nonNegativeInt(raw.promptTokens ?? raw.prompt_tokens ?? raw.input_tokens)
+  const completionTokens = nonNegativeInt(raw.completionTokens ?? raw.completion_tokens ?? raw.output_tokens)
   const totalTokens = nonNegativeInt(raw.totalTokens ?? raw.total_tokens)
   if (promptTokens === undefined || completionTokens === undefined || totalTokens === undefined) {
     return { status: 'unavailable' }
@@ -129,6 +144,11 @@ export function sanitizeSpanMeta(raw: TraceSpanMeta | undefined): TraceSpanMeta 
   if (stopReason !== undefined) meta.stopReason = stopReason
   const context = sanitizeContextMeta(raw.context)
   if (context !== undefined) meta.context = context
+  const apiMode = sanitizeApiMode(raw.apiMode)
+  if (apiMode !== undefined) meta.apiMode = apiMode
+  if (typeof raw.streamed === 'boolean') meta.streamed = raw.streamed
+  const firstChunkMs = nonNegativeInt(raw.firstChunkMs)
+  if (firstChunkMs !== undefined) meta.firstChunkMs = firstChunkMs
   return Object.keys(meta).length > 0 ? Object.freeze(meta) : undefined
 }
 
@@ -151,6 +171,7 @@ export type TraceRecorderOptions = {
   now?: () => number
   startedAt?: string
   context?: TraceContextMeta
+  protocol?: TraceProtocolMeta
 }
 
 type OpenSpanRecord = {
@@ -166,6 +187,7 @@ export class TraceRecorder {
   private readonly spans: TraceSpan[] = []
   private readonly activeSpans = new Set<OpenSpanRecord>()
   private context: TraceContextMeta | undefined
+  private protocol: TraceProtocolMeta | undefined
   private sequence = 0
   private finishedTrace: TaskTrace | null = null
 
@@ -176,12 +198,19 @@ export class TraceRecorder {
     this.startedAt = options.startedAt ?? new Date().toISOString()
     this.taskStartRaw = this.now()
     this.context = sanitizeContextMeta(options.context)
+    this.protocol = sanitizeProtocolMeta(options.protocol)
   }
 
   setContext(context: TraceContextMeta): void {
     if (this.finishedTrace) return
     const safe = sanitizeContextMeta(context)
     if (safe) this.context = safe
+  }
+
+  setProtocol(protocol: TraceProtocolMeta): void {
+    if (this.finishedTrace) return
+    const safe = sanitizeProtocolMeta(protocol)
+    if (safe) this.protocol = safe
   }
 
   startSpan(kind: TraceSpanKind, name: string, startExtra?: TraceSpanExtra): ActiveSpan {
@@ -306,6 +335,16 @@ export class TraceRecorder {
       usage = { status: 'available', promptTokens, completionTokens, totalTokens }
     }
 
+    let protocol = this.protocol
+    if (!protocol) {
+      for (const span of modelSpans) {
+        if (span.meta?.apiMode !== undefined && typeof span.meta?.streamed === 'boolean') {
+          protocol = Object.freeze({ apiMode: span.meta.apiMode, streamed: span.meta.streamed })
+          break
+        }
+      }
+    }
+
     const fatalErrors = state === 'failed' ? Math.max(1, errorSpans) : 0
     const trace: TaskTrace = Object.freeze({
       schemaVersion: TRACE_SCHEMA_VERSION,
@@ -314,6 +353,7 @@ export class TraceRecorder {
       startedAt: this.startedAt,
       durationMs,
       ...(this.context ? { context: this.context } : {}),
+      ...(protocol ? { protocol } : {}),
       state,
       stopReason: safeStopReason,
       rounds,

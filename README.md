@@ -2,7 +2,7 @@
 
 跟着编程 Agent，从查询一次内存开始，做出自己的桌面助手，再沿着实际代码理解工具调用与 Agent 优化。
 
-可以先跟着做出功能，也可以停下来深挖原理。当前支持 CPU/内存只读采集、一次授权目录内的文件名查找、本任务搜索命中路径的受控 UTF-8 正文摘录、白名单脱敏 Trace 与离线确定性 Eval，以及主进程内存多轮上下文管理（工具配对原子裁剪、跨轮文件任务隐私隔离、历史状态时间戳标注与附带历史发送前原生确认）。本地查找默认不调用模型；AI 文件任务分别确认首次发送、文件名回传与正文摘录回传。接下来计划探索协议适配与流式响应；每章交代自己的起点，可以单独阅读。
+可以先跟着做出功能，也可以停下来深挖原理。当前支持 CPU/内存只读采集、一次授权目录内的文件名查找、本任务搜索命中路径的受控 UTF-8 正文摘录、白名单脱敏 Trace 与离线确定性 Eval、主进程内存多轮上下文管理（工具配对原子裁剪、跨轮文件任务隐私隔离、历史状态时间戳标注与附带历史发送前原生确认），以及协议无关内部模型下的 OpenAI Chat Completions / Responses API 双协议适配与安全流式缓冲（`ASSISTANT_API_MODE` / `ASSISTANT_STREAM`，工具轮次前导草稿不上屏、畸形分片防御、半途断流显式失败与上游首块到达耗时 `firstChunkMs` 观测）。本地查找默认不调用模型；AI 文件任务在任意协议与流式组合下均分别确认首次发送、文件名回传与正文摘录回传。接下来计划探索 MCP 外部工具与交付运维；每章交代自己的起点，可以单独阅读。
 
 ## 阅读入口
 
@@ -12,9 +12,10 @@
 - [第三章：读一小段正文，学会多步与自纠](docs/03-file-excerpt.html)
 - [第四章：让每次调用可观测、可回归评测](docs/04-trace-eval.html)
 - [第五章：多轮上下文与记忆管理](docs/05-context-memory.html)
+- [第六章：协议适配与流式响应](docs/06-protocol-streaming.html)
 - [源码说明](source/README.md)
 
-五章包含分步需求、代码讲解和实际测试截图。第一章（`472736a`）、第二章（`511b72d`）、第三章（`a7381b8`）与第四章（`a6727d1`）快照均保持独立冻结基线，当前源码已进入第五章。已验证 46 项 Node 单元测试、24 项 Electron 桌面检查、12 场景确定性离线 Eval（含 3 项对照实验与 0 脱敏泄露）、真实 CPU/内存采集、合成文件查找与受控正文摘录、可恢复错误自纠、多轮上下文原子裁剪与跨轮隐私隔离；没有调用外部真实模型或付费 API，也没有正式安装包。
+六章包含分步需求、代码讲解和实际测试截图。第一章（`472736a`）、第二章（`511b72d`）、第三章（`a7381b8`）、第四章（`a6727d1`）与第五章（`a5a7bb4`）快照均保持独立冻结基线，当前源码已进入第六章。已验证 55 项 Node 单元测试、26 项 Electron 桌面检查、15 场景确定性离线 Eval（含 4 项对照实验与 0 脱敏泄露）、真实 CPU/内存采集、合成文件查找与受控正文摘录、可恢复错误自纠、多轮上下文原子裁剪与跨轮隐私隔离，以及本机 HTTP 4 种协议/流式组合 SDK 一致性与断流/取消/畸形分片处理；没有调用外部真实模型或付费 API，也没有正式安装包。
 
 ## 本地运行
 
@@ -32,11 +33,12 @@ node source/scripts/snapshot-chapter-02.mjs --check
 node source/scripts/snapshot-chapter-03.mjs --check
 node source/scripts/snapshot-chapter-04.mjs --check
 node source/scripts/snapshot-chapter-05.mjs --check
+node source/scripts/snapshot-chapter-06.mjs --check
 node source/tests/site.mjs
 npm --prefix source start
 ```
 
-先使用“状态采集”或选择练习目录后“本地查找”，无需模型凭据。模型配置、发送的数据及可能费用见[源码说明](source/README.md)。文件查找只枚举名称与元数据，正文摘录只读本任务已搜索命中的有限 UTF-8 行区间（单文件 <= 1 MiB，单次 <= 80 行且 <= 8 KiB），不修改文件；敏感名过滤是有限防线，结果达到限制会标记不完整或已截断。
+先使用“状态采集”或选择练习目录后“本地查找”，无需模型凭据。模型配置（含 `ASSISTANT_API_MODE=chat|responses` 与 `ASSISTANT_STREAM=false|true`）、发送的数据及可能费用见[源码说明](source/README.md)。文件查找只枚举名称与元数据，正文摘录只读本任务已搜索命中的有限 UTF-8 行区间（单文件 <= 1 MiB，单次 <= 80 行且 <= 8 KiB），不修改文件；敏感名过滤是有限防线，结果达到限制会标记不完整或已截断。
 
 ## 项目结构
 
@@ -50,6 +52,7 @@ ai-computer-assistant/
         03-file-excerpt.html
         04-trace-eval.html
         05-context-memory.html
+        06-protocol-streaming.html
         assets/
         code/
     source/

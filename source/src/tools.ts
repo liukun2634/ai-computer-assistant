@@ -1,10 +1,10 @@
-import type { ChatCompletionTool } from 'openai/resources/chat/completions'
 import { RecoverableToolError, TaskError } from './contracts.ts'
 import type { SystemStatus } from './contracts.ts'
 import { EXCERPT_LIMITS, parseExcerptArgs } from './file-excerpt.ts'
 import type { ExcerptArgs, FileExcerpt } from './file-excerpt.ts'
 import { parseSearchQuery } from './file-search.ts'
 import type { SearchResult } from './file-search.ts'
+import type { ToolDefinition } from './protocol.ts'
 
 type ToolArguments = { query?: string; excerpt?: ExcerptArgs }
 export type ToolOutput =
@@ -78,8 +78,8 @@ export function availableTools(fileSearch: boolean): readonly Tool[] {
   return toolCatalog.filter(tool => fileSearch || (tool.name !== 'search_files' && tool.name !== 'read_file_excerpt'))
 }
 
-export function modelTools(fileSearch: boolean): ChatCompletionTool[] {
-  return availableTools(fileSearch).map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters, strict: true } }))
+export function modelTools(fileSearch: boolean): ToolDefinition[] {
+  return availableTools(fileSearch).map(({ name, description, parameters }) => ({ name, description, parameters }))
 }
 
 export function parseToolCall(name: string, text: string, fileSearch = true): { tool: Tool; args: ToolArguments } {

@@ -20,7 +20,7 @@ export type SystemStatus = {
 
 export type TaskEvent = {
   taskId: string
-  stage: 'model' | 'tool' | 'answer'
+  stage: 'model' | 'tool' | 'answer' | 'delta'
   message: string
   durationMs?: number
 }
@@ -54,6 +54,11 @@ export type TraceContextMeta = {
   estimatedChars: number
 }
 
+export type TraceProtocolMeta = {
+  apiMode: 'chat' | 'responses'
+  streamed: boolean
+}
+
 export type TraceSpanMeta = {
   resultCount?: number
   scannedEntries?: number
@@ -63,6 +68,9 @@ export type TraceSpanMeta = {
   lineCount?: number
   stopReason?: StopReason
   context?: TraceContextMeta
+  apiMode?: 'chat' | 'responses'
+  streamed?: boolean
+  firstChunkMs?: number
 }
 
 export type TraceSpan = {
@@ -101,6 +109,7 @@ export type TaskTrace = {
     recovery: number
   }
   context?: TraceContextMeta
+  protocol?: TraceProtocolMeta
   spans: readonly TraceSpan[]
 }
 

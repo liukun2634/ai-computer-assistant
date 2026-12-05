@@ -190,7 +190,7 @@ test('TraceRecorder strict allowlist strips paths, file contents, credentials an
   assert.equal(toolSpan.errorCode, undefined)
   assert.deepEqual(toolSpan.meta, { resultCount: 2, scannedEntries: 10, partial: false })
 
-  // Context metadata allowlist accepts only non-negative integers and strips text probes.
+  // Context and protocol metadata allowlists accept only safe primitives and strip text probes/URLs.
   const ctxRecorder = new TraceRecorder({ taskId: 'redact-ctx-1', mode: 'model_chat', now: () => 0 })
   ctxRecorder.setContext({
     includedTurns: 2,
@@ -198,17 +198,34 @@ test('TraceRecorder strict allowlist strips paths, file contents, credentials an
     estimatedChars: 340,
     rawHistory: 'SECRET_HISTORY_NEVER_LEAK',
   } as unknown as { includedTurns: number; droppedTurns: number; estimatedChars: number })
+  ctxRecorder.setProtocol({
+    apiMode: 'responses',
+    streamed: true,
+    baseURL: 'https://private.example.invalid/v1',
+  } as unknown as { apiMode: 'chat' | 'responses'; streamed: boolean })
+  ctxRecorder.startSpan('model', 'model.turn', { round: 1 }).end('ok', {
+    finishReason: 'stop',
+    meta: {
+      apiMode: 'responses',
+      streamed: true,
+      firstChunkMs: 14,
+      url: 'https://private.example.invalid/v1',
+    } as unknown as TraceSpanMeta,
+  })
   const ctxTrace = ctxRecorder.finish('completed', 'completed')
   assert.deepEqual(ctxTrace.context, { includedTurns: 2, droppedTurns: 1, estimatedChars: 340 })
+  assert.deepEqual(ctxTrace.protocol, { apiMode: 'responses', streamed: true })
+  assert.deepEqual(ctxTrace.spans[0]?.meta, { apiMode: 'responses', streamed: true, firstChunkMs: 14 })
   assert.equal(JSON.stringify(ctxTrace).includes('SECRET_HISTORY_NEVER_LEAK'), false)
+  assert.equal(JSON.stringify(ctxTrace).includes('private.example.invalid'), false)
 })
 
 test('offline eval runner is deterministic across runs and catches degraded regressions with zero leaks', async () => {
   const first = await runEvalSuite()
   const second = await runEvalSuite()
   assert.deepEqual(first, second)
-  assert.equal(first.summary.totalScenarios, 12)
-  assert.equal(first.summary.passedScenarios, 12)
+  assert.equal(first.summary.totalScenarios, 15)
+  assert.equal(first.summary.passedScenarios, 15)
   assert.deepEqual(first.summary.failedIds, [])
   assert.deepEqual(
     first.experiments.controlledDegradation.productionControlRegressionIds,
@@ -223,6 +240,9 @@ test('offline eval runner is deterministic across runs and catches degraded regr
   assert.equal(first.experiments.contextPruningComparison.naiveSlice.validToolPairing, false)
   assert.equal(first.experiments.contextPruningComparison.atomicPrune.validToolPairing, true)
   assert.equal(first.experiments.contextPruningComparison.atomicPrune.withinBudget, true)
+  assert.equal(first.experiments.protocolAndStreamingParity.passed, true)
   assert.equal(first.redactionAudit.passed, true)
+  assert.ok(first.redactionAudit.rawTracesScanned > 0)
+  assert.equal(first.redactionAudit.reportScanned, true)
   assert.deepEqual(first.redactionAudit.leakedCategories, [])
 })

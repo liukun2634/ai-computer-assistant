@@ -1,5 +1,5 @@
 import { TaskError } from './contracts.ts'
-import type { Message } from './model.ts'
+import type { Message } from './protocol.ts'
 
 export type SessionLimits = {
   maxStoredTurns: number
@@ -69,17 +69,10 @@ function estimateMessageChars(message: Message): number {
   let chars = 0
   if (typeof message.content === 'string') {
     chars += message.content.length
-  } else if (Array.isArray(message.content)) {
-    chars += JSON.stringify(message.content).length
   }
-  if (message.role === 'assistant' && 'tool_calls' in message && Array.isArray(message.tool_calls)) {
+  if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
     for (const call of message.tool_calls) {
-      chars += call.id.length
-      if (call.type === 'function') {
-        chars += call.function.name.length + call.function.arguments.length
-      } else {
-        chars += JSON.stringify(call).length
-      }
+      chars += call.id.length + call.function.name.length + call.function.arguments.length
     }
   }
   if (message.role === 'tool' && typeof message.tool_call_id === 'string') {

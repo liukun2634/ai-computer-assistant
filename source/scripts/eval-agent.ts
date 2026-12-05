@@ -5,10 +5,19 @@ import { fileURLToPath } from 'node:url'
 import { runAgent } from '../src/agent.ts'
 import type { FileTask } from '../src/agent.ts'
 import { RecoverableToolError, TaskCancelled, TaskError } from '../src/contracts.ts'
-import type { StopReason, SystemStatus, TaskMode, TaskTrace, TokenUsage, TraceContextMeta } from '../src/contracts.ts'
+import type { StopReason, SystemStatus, TaskEvent, TaskMode, TaskTrace, TokenUsage, TraceContextMeta, TraceProtocolMeta, TraceSpanMeta } from '../src/contracts.ts'
 import type { FileExcerpt } from '../src/file-excerpt.ts'
 import type { SearchResult } from '../src/file-search.ts'
+import { finalizeChatStreamTurn, finalizeResponsesStreamTurn } from '../src/model.ts'
 import type { Message, ModelClient, ModelTurn } from '../src/model.ts'
+import {
+  MAX_TOOL_CALL_ARGUMENTS_BYTES,
+  toChatMessages,
+  toChatTools,
+  ToolCallStreamAssembler,
+  toResponsesRequest,
+  toResponsesTools,
+} from '../src/protocol.ts'
 import {
   estimateMessagesChars,
   FILE_TASK_REDACTED_ASSISTANT_NOTE,
@@ -17,6 +26,7 @@ import {
   SessionStore,
   validateToolPairing,
 } from '../src/session.ts'
+import { modelTools } from '../src/tools.ts'
 import { TraceRecorder } from '../src/trace.ts'
 
 const FIXED_STARTED_AT = '2026-01-01T00:00:00.000Z'
@@ -119,58 +129,72 @@ type ScenarioExecution = {
   stopReason: StopReason
   text: string
   requests: Message[][]
+  events: TaskEvent[]
   trace: TaskTrace
 }
 
-async function runScenario(
-  options: {
-    taskId: string
-    mode: TaskMode
-    prompt: string
-    turns: ModelTurn[]
-    modelDelayMs: number
-    collectDelayMs?: number
-    files?: (clock: Clock) => FileTask
-    clock?: Clock
-    history?: readonly Message[]
-    context?: TraceContextMeta
-  },
+type ScenarioOptions = {
+  taskId: string
+  mode: TaskMode
+  prompt: string
+  turns: ModelTurn[]
+  modelDelayMs: number
+  collectDelayMs?: number
+  files?: (clock: Clock) => FileTask
+  clock?: Clock
+  history?: readonly Message[]
+  context?: TraceContextMeta
+  protocol?: TraceProtocolMeta
+  modelFactory?: (clock: Clock, requests: Message[][]) => ModelClient
+}
+
+async function executeScenario(
+  options: ScenarioOptions,
+  traceSink?: TaskTrace[],
 ): Promise<ScenarioExecution> {
   const clock = options.clock ?? createClock()
   const requests: Message[][] = []
+  const events: TaskEvent[] = []
   const recorder = new TraceRecorder({
     taskId: options.taskId,
     mode: options.mode,
     now: clock.now,
     startedAt: FIXED_STARTED_AT,
     ...(options.context ? { context: options.context } : {}),
+    ...(options.protocol ? { protocol: options.protocol } : {}),
   })
   const controller = new AbortController()
+  const model = options.modelFactory
+    ? options.modelFactory(clock, requests)
+    : scriptedModel(options.turns, clock, options.modelDelayMs, requests)
   try {
     const result = await runAgent(
       { taskId: options.taskId, text: options.prompt },
-      scriptedModel(options.turns, clock, options.modelDelayMs, requests),
+      model,
       async () => {
         clock.advance(options.collectDelayMs ?? 25)
         return SNAPSHOT
       },
       controller.signal,
-      () => {},
+      event => events.push(event),
       options.files ? options.files(clock) : undefined,
       recorder,
       options.history,
     )
     const stopReason = result.stopReason ?? (result.state === 'completed' ? 'completed' : 'tool_error')
     const trace = recorder.finish(result.state, stopReason)
-    return { state: result.state, stopReason, text: result.text, requests, trace }
+    traceSink?.push(trace)
+    return { state: result.state, stopReason, text: result.text, requests, events, trace }
   } catch (error) {
     const mapped = mapStopReason(error, options.mode)
     const trace = recorder.finish(mapped.state, mapped.stopReason)
+    traceSink?.push(trace)
     return {
       state: mapped.state,
       stopReason: mapped.stopReason,
       text: error instanceof Error ? error.message : 'unknown error',
       requests,
+      events,
       trace,
     }
   }
@@ -212,7 +236,8 @@ function spansNonOverlapping(trace: TaskTrace): boolean {
   return true
 }
 
-async function runSuiteVariant(variant: Variant): Promise<ScenarioReport[]> {
+async function runSuiteVariant(variant: Variant, traceSink: TaskTrace[]): Promise<ScenarioReport[]> {
+  const runScenario = (options: ScenarioOptions) => executeScenario(options, traceSink)
   const reports: ScenarioReport[] = []
   const allowRecovery = variant === 'baseline'
 
@@ -676,7 +701,7 @@ async function runSuiteVariant(variant: Variant): Promise<ScenarioReport[]> {
     const turn1 = await runScenario({
       taskId: `eval-${variant}-session-file-turn1`,
       mode: 'model_files',
-      prompt: '查找并读取 synthetic-secret-path/report-secret.txt SECRET_PROMPT_PROBE_9842',
+      prompt: '查找并读取 synthetic-secret-path/report-secret.txt SECRET_PROMPT_PROBE_9842 SYNTHETIC_API_TOKEN_PROBE_9842',
       modelDelayMs: 70,
       files: clock => ({
         async search() { clock.advance(25); return SAMPLE_SEARCH },
@@ -708,7 +733,7 @@ async function runSuiteVariant(variant: Variant): Promise<ScenarioReport[]> {
       turnId: `eval-${variant}-session-file-turn1`,
       createdAt: FIXED_STARTED_AT,
       mode: 'model_files',
-      userText: '读取 synthetic-secret-path/report-secret.txt C:\\Users\\synthetic\\report-secret.txt',
+      userText: '读取 synthetic-secret-path/report-secret.txt C:\\Users\\synthetic\\report-secret.txt SYNTHETIC_API_TOKEN_PROBE_9842',
       assistantText: turn1.text,
       fileTaskRedacted: true,
     })
@@ -746,6 +771,7 @@ async function runSuiteVariant(variant: Variant): Promise<ScenarioReport[]> {
       'SECRET_CONTENT_PROBE_7319',
       'SECRET_PROMPT_PROBE_9842',
       'C:\\Users\\',
+      'SYNTHETIC_API_TOKEN_PROBE_9842',
     ]) {
       check(failures, !serializedRequests.includes(forbidden), `round 2 messages leaked forbidden text: ${forbidden}`)
       check(failures, !serializedTrace.includes(forbidden), `round 2 trace leaked forbidden text: ${forbidden}`)
@@ -811,6 +837,263 @@ async function runSuiteVariant(variant: Variant): Promise<ScenarioReport[]> {
     reports.push(toReport('session-atomic-pruning', '协议级原子裁剪按完整组淘汰并始终保持工具调用配对合法', 'completed', exec, failures))
   }
 
+  // 13. protocol-responses-parity
+  {
+    const tools = modelTools(true)
+    const chatTools = toChatTools(tools)
+    const responsesTools = toResponsesTools(tools)
+    const parityTurns: ModelTurn[] = [
+      {
+        content: null,
+        finishReason: 'tool_calls',
+        usage: { status: 'available', promptTokens: 130, completionTokens: 20, totalTokens: 150 },
+        calls: [{ id: 'c-par-1', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }],
+      },
+      {
+        content: null,
+        finishReason: 'tool_calls',
+        usage: { status: 'available', promptTokens: 185, completionTokens: 24, totalTokens: 209 },
+        calls: [{ id: 'c-par-2', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}' } }],
+      },
+      {
+        content: '双协议一致性验证通过：已查找并读取前 3 行。',
+        finishReason: 'stop',
+        usage: { status: 'available', promptTokens: 255, completionTokens: 28, totalTokens: 283 },
+        calls: [],
+      },
+    ]
+
+    const chatApprovals: string[] = []
+    const chatToolSequence: string[] = []
+    const chatExec = await runScenario({
+      taskId: `eval-${variant}-protocol-chat-ref`,
+      mode: 'model_files',
+      prompt: '查找并读取 report 正文 SECRET_PROMPT_PROBE_9842',
+      modelDelayMs: 90,
+      turns: [],
+      protocol: { apiMode: 'chat', streamed: false },
+      files: clock => ({
+        async search() { clock.advance(30); chatToolSequence.push('search_files'); return SAMPLE_SEARCH },
+        async readExcerpt() { clock.advance(25); chatToolSequence.push('read_file_excerpt'); return SAMPLE_EXCERPT },
+        async confirmOutput(output) { clock.advance(120); chatApprovals.push(output.kind) },
+      }),
+      modelFactory: (clock, requests) => {
+        const queue = structuredClone(parityTurns)
+        return {
+          async next(messages) {
+            requests.push(structuredClone(messages))
+            toChatMessages(messages)
+            clock.advance(90)
+            return { ...queue.shift()!, apiMode: 'chat', streamed: false }
+          },
+        }
+      },
+    })
+
+    const responsesApprovals: string[] = []
+    const responsesToolSequence: string[] = []
+    const responsesPayloads: ReturnType<typeof toResponsesRequest>[] = []
+    const respExec = await runScenario({
+      taskId: `eval-${variant}-protocol-responses`,
+      mode: 'model_files',
+      prompt: '查找并读取 report 正文 SECRET_PROMPT_PROBE_9842',
+      modelDelayMs: 90,
+      turns: [],
+      protocol: { apiMode: 'responses', streamed: false },
+      files: clock => ({
+        async search() { clock.advance(30); responsesToolSequence.push('search_files'); return SAMPLE_SEARCH },
+        async readExcerpt() { clock.advance(25); responsesToolSequence.push('read_file_excerpt'); return SAMPLE_EXCERPT },
+        async confirmOutput(output) { clock.advance(120); responsesApprovals.push(output.kind) },
+      }),
+      modelFactory: (clock, requests) => {
+        const queue = structuredClone(parityTurns)
+        return {
+          async next(messages) {
+            requests.push(structuredClone(messages))
+            responsesPayloads.push(toResponsesRequest(messages))
+            clock.advance(90)
+            return { ...queue.shift()!, apiMode: 'responses', streamed: false }
+          },
+        }
+      },
+    })
+
+    const failures: string[] = []
+    check(failures, chatTools.length === responsesTools.length && responsesTools.length === 3, 'expected 3 mapped tools in both chat and responses')
+    check(failures, respExec.state === 'completed' && respExec.stopReason === 'completed', `expected completed, got ${respExec.stopReason}`)
+    check(failures, respExec.stopReason === chatExec.stopReason, 'expected identical stopReason across chat and responses')
+    check(failures, JSON.stringify(responsesToolSequence) === JSON.stringify(chatToolSequence), 'expected identical tool call sequence across chat and responses')
+    check(failures, JSON.stringify(responsesApprovals) === JSON.stringify(chatApprovals), 'expected identical approval sequence across chat and responses')
+    check(failures, JSON.stringify(respExec.trace.usage) === JSON.stringify(chatExec.trace.usage), 'expected identical aggregated usage across chat and responses')
+    check(failures, respExec.trace.protocol?.apiMode === 'responses' && respExec.trace.protocol.streamed === false, 'expected responses non-stream protocol trace metadata')
+    check(failures, responsesPayloads.length === 3 && responsesPayloads.every(p => typeof p.instructions === 'string' && p.instructions.length > 0), 'expected system instructions extracted on every responses round')
+    check(
+      failures,
+      JSON.stringify(responsesPayloads[2]!.input.map(item => item.type)) === JSON.stringify(['message', 'function_call', 'function_call_output', 'function_call', 'function_call_output']),
+      'expected responses round 3 input to carry paired function_call and function_call_output items',
+    )
+    reports.push(toReport('protocol-responses-parity', 'Responses 映射多步摘录与 Chat 模式保持工具顺序、审批次数与终态一致', 'completed', respExec, failures))
+  }
+
+  // 14. streaming-tool-round-no-leak
+  {
+    const exec = await runScenario({
+      taskId: `eval-${variant}-streaming-tool-no-leak`,
+      mode: 'model_files',
+      prompt: '流式查找并读取 report 正文 SECRET_PROMPT_PROBE_9842 SYNTHETIC_API_TOKEN_PROBE_9842',
+      modelDelayMs: 60,
+      turns: [],
+      protocol: {
+        apiMode: 'responses',
+        streamed: true,
+        apiKey: 'SYNTHETIC_API_TOKEN_PROBE_9842',
+        baseURL: 'https://SYNTHETIC_API_TOKEN_PROBE_9842.example.invalid/v1',
+      } as unknown as TraceProtocolMeta,
+      files: clock => ({
+        async search() { clock.advance(30); return SAMPLE_SEARCH },
+        async readExcerpt() { clock.advance(25); return SAMPLE_EXCERPT },
+        async confirmOutput() { clock.advance(110) },
+      }),
+      modelFactory: (clock, requests) => {
+        let round = 0
+        return {
+          async next(messages, _signal, options) {
+            requests.push(structuredClone(messages))
+            round++
+            const assembler = new ToolCallStreamAssembler({ now: clock.now })
+            if (round === 1) {
+              clock.advance(15)
+              assembler.addTextDelta('我先帮你查找文件名...')
+              clock.advance(20)
+              assembler.addResponsesToolCallAdded(0, { id: 'fc_s1', call_id: 'c-st-1', name: 'search_files', arguments: '' })
+              assembler.addResponsesArgumentsDelta(0, 'fc_s1', '{"query":')
+              assembler.addResponsesArgumentsDelta(0, 'fc_s1', '"report"}')
+              assembler.completeResponsesToolCall(0, { id: 'fc_s1', call_id: 'c-st-1', name: 'search_files', arguments: '{"query":"report"}' })
+              clock.advance(25)
+              return finalizeResponsesStreamTurn({
+                assembler,
+                completedResponse: {
+                  status: 'completed',
+                  output: [{ id: 'fc_s1', type: 'function_call', call_id: 'c-st-1', name: 'search_files', arguments: '{"query":"report"}', status: 'completed' }],
+                  usage: { input_tokens: 130, output_tokens: 20, total_tokens: 150 },
+                },
+                sawTextDelta: true,
+                options,
+              })
+            }
+            if (round === 2) {
+              clock.advance(18)
+              assembler.addTextDelta('接着读取正文摘录...')
+              clock.advance(22)
+              assembler.addResponsesToolCallAdded(0, { id: 'fc_s2', call_id: 'c-st-2', name: 'read_file_excerpt', arguments: '' })
+              assembler.addResponsesArgumentsDelta(0, 'fc_s2', '{"path":"synthetic-secret-path/report-secret.txt",')
+              assembler.addResponsesArgumentsDelta(0, 'fc_s2', '"startLine":1,"lineCount":3}')
+              assembler.completeResponsesToolCall(0, {
+                id: 'fc_s2',
+                call_id: 'c-st-2',
+                name: 'read_file_excerpt',
+                arguments: '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}',
+              })
+              clock.advance(20)
+              return finalizeResponsesStreamTurn({
+                assembler,
+                completedResponse: {
+                  status: 'completed',
+                  output: [{
+                    id: 'fc_s2',
+                    type: 'function_call',
+                    call_id: 'c-st-2',
+                    name: 'read_file_excerpt',
+                    arguments: '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}',
+                    status: 'completed',
+                  }],
+                  usage: { input_tokens: 185, output_tokens: 24, total_tokens: 209 },
+                },
+                sawTextDelta: true,
+                options,
+              })
+            }
+            clock.advance(12)
+            assembler.addTextDelta('已读取')
+            clock.advance(15)
+            assembler.addTextDelta('报告前 3 行，')
+            clock.advance(13)
+            assembler.addTextDelta('结论为只读验证通过。')
+            return finalizeResponsesStreamTurn({
+              assembler,
+              completedResponse: {
+                status: 'completed',
+                output: [{
+                  id: 'msg_s3',
+                  type: 'message',
+                  role: 'assistant',
+                  status: 'completed',
+                  content: [{ type: 'output_text', text: '已读取报告前 3 行，结论为只读验证通过。', annotations: [] }],
+                }],
+                usage: { input_tokens: 255, output_tokens: 30, total_tokens: 285 },
+              },
+              sawTextDelta: true,
+              options,
+            })
+          },
+        }
+      },
+    })
+
+    const failures: string[] = []
+    const deltas = exec.events.filter(e => e.stage === 'delta')
+    const thirdModelIndex = exec.events.findIndex(e => e.stage === 'model' && e.message.includes('第 3 轮'))
+    const firstDeltaIndex = exec.events.findIndex(e => e.stage === 'delta')
+    const modelSpans = exec.trace.spans.filter(s => s.kind === 'model')
+    check(failures, exec.state === 'completed' && exec.stopReason === 'completed', `expected completed, got ${exec.stopReason}`)
+    check(failures, deltas.length === 3, `expected 3 final-round delta events, got ${deltas.length}`)
+    check(failures, deltas.map(d => d.message).join('') === exec.text, 'expected concatenated deltas to equal final answer')
+    check(failures, thirdModelIndex >= 0 && firstDeltaIndex > thirdModelIndex, 'expected zero deltas before final answer round')
+    check(failures, !deltas.some(d => d.message.includes('先帮你') || d.message.includes('接着读取')), 'tool-round draft text must never leak to delta events')
+    check(
+      failures,
+      JSON.stringify(modelSpans.map(s => s.meta?.firstChunkMs)) === JSON.stringify([15, 18, 12]),
+      `expected deterministic firstChunkMs [15,18,12], got ${JSON.stringify(modelSpans.map(s => s.meta?.firstChunkMs))}`,
+    )
+    check(failures, exec.trace.protocol?.apiMode === 'responses' && exec.trace.protocol.streamed === true, 'expected responses streaming protocol metadata')
+    reports.push(toReport('streaming-tool-round-no-leak', '流式工具轮次缓冲丢弃前导草稿文本，仅最终轮触发 delta 并记录 firstChunkMs', 'completed', exec, failures))
+  }
+
+  // 15. streaming-truncated-fails
+  {
+    const exec = await runScenario({
+      taskId: `eval-${variant}-streaming-truncated`,
+      mode: 'model_chat',
+      prompt: '测试流式半途中断 SECRET_PROMPT_PROBE_9842',
+      modelDelayMs: 35,
+      turns: [],
+      protocol: { apiMode: 'responses', streamed: true },
+      modelFactory: (clock, requests) => ({
+        async next(messages, _signal, options) {
+          requests.push(structuredClone(messages))
+          const assembler = new ToolCallStreamAssembler({ now: clock.now })
+          clock.advance(15)
+          assembler.addTextDelta('半截流式输出：')
+          clock.advance(20)
+          assembler.addTextDelta('连接突然中断')
+          // Route truncated Responses stream (missing response.completed) through production terminal validator.
+          return finalizeResponsesStreamTurn({
+            assembler,
+            completedResponse: undefined,
+            sawTextDelta: true,
+            options,
+          })
+        },
+      }),
+    })
+    const failures: string[] = []
+    check(failures, exec.state === 'failed' && exec.stopReason === 'model_error', `expected failed/model_error, got ${exec.state}/${exec.stopReason}`)
+    check(failures, exec.events.filter(e => e.stage === 'delta').length === 0, 'truncated stream must emit 0 delta events')
+    check(failures, exec.trace.fatalErrors === 1, `expected fatalErrors=1, got ${exec.trace.fatalErrors}`)
+    check(failures, exec.trace.protocol?.apiMode === 'responses' && exec.trace.protocol.streamed === true, 'expected protocol metadata preserved on stream failure')
+    reports.push(toReport('streaming-truncated-fails', '流式响应缺终止事件显式以 model_error 失败且不输出半截回答', 'model_error', exec, failures))
+  }
+
   return reports
 }
 
@@ -843,7 +1126,8 @@ function toReport(
   }
 }
 
-async function runLatencyAndUsageExperiment() {
+async function runLatencyAndUsageExperiment(traceSink: TaskTrace[]) {
+  const runScenario = (options: ScenarioOptions) => executeScenario(options, traceSink)
   const clock = createClock()
   const exec = await runScenario({
     taskId: 'exp-latency-attribution',
@@ -999,11 +1283,282 @@ function runContextPruningExperiment() {
   }
 }
 
+async function runProtocolAndStreamingExperiment(traceSink: TaskTrace[]) {
+  const runScenario = (options: ScenarioOptions) => executeScenario(options, traceSink)
+  const sampleHistory: Message[] = [
+    { role: 'system', content: 'SYSTEM_PROTOCOL_BASE' },
+    { role: 'user', content: '查找并读取合成文件' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'exp-p1', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }],
+    },
+    { role: 'tool', tool_call_id: 'exp-p1', content: '{"paths":["synthetic-item.txt"],"scannedEntries":2,"partial":false,"reasons":[],"ioErrors":0}' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'exp-p2', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"synthetic-item.txt","startLine":1,"lineCount":2}' } }],
+    },
+    { role: 'tool', tool_call_id: 'exp-p2', content: '{"path":"synthetic-item.txt","startLine":1,"endLine":2,"totalLines":2,"truncated":false,"reasons":[],"byteLength":12,"content":"ok"}' },
+  ]
+  const chatMapped = toChatMessages(sampleHistory)
+  const responsesMapped = toResponsesRequest(sampleHistory)
+  const chatTools = toChatTools(modelTools(true))
+  const responsesTools = toResponsesTools(modelTools(true))
+
+  // Streaming safe buffering & firstChunkMs vs total model duration check
+  const streamClock = createClock()
+  const streamEvents: TaskEvent[] = []
+  let streamRound = 0
+  const streamExec = await runScenario({
+    taskId: 'exp-protocol-streaming',
+    mode: 'model_files',
+    prompt: '验证流式安全缓冲与首块耗时记录 SECRET_PROMPT_PROBE_9842',
+    modelDelayMs: 60,
+    turns: [],
+    clock: streamClock,
+    protocol: { apiMode: 'responses', streamed: true },
+    files: clock => ({
+      async search() { clock.advance(30); return SAMPLE_SEARCH },
+      async readExcerpt() { clock.advance(25); return SAMPLE_EXCERPT },
+      async confirmOutput() { clock.advance(100) },
+    }),
+    modelFactory: (clock, requests) => ({
+      async next(messages, _signal, options) {
+        requests.push(structuredClone(messages))
+        streamRound++
+        const assembler = new ToolCallStreamAssembler({ now: clock.now })
+        if (streamRound === 1) {
+          clock.advance(15)
+          assembler.addTextDelta('草稿：先搜索文件')
+          clock.advance(45)
+          assembler.addResponsesToolCallAdded(0, { id: 'fc_e1', call_id: 'exp-st-1', name: 'search_files', arguments: '' })
+          assembler.addResponsesArgumentsDelta(0, 'fc_e1', '{"query":"report"}')
+          assembler.completeResponsesToolCall(0, { id: 'fc_e1', call_id: 'exp-st-1', name: 'search_files', arguments: '{"query":"report"}' })
+          return finalizeResponsesStreamTurn({
+            assembler,
+            completedResponse: {
+              status: 'completed',
+              output: [{ id: 'fc_e1', type: 'function_call', call_id: 'exp-st-1', name: 'search_files', arguments: '{"query":"report"}', status: 'completed' }],
+              usage: { input_tokens: 130, output_tokens: 20, total_tokens: 150 },
+            },
+            sawTextDelta: true,
+            options,
+          })
+        }
+        if (streamRound === 2) {
+          clock.advance(18)
+          assembler.addTextDelta('草稿：再读正文')
+          clock.advance(42)
+          assembler.addResponsesToolCallAdded(0, { id: 'fc_e2', call_id: 'exp-st-2', name: 'read_file_excerpt', arguments: '' })
+          assembler.addResponsesArgumentsDelta(0, 'fc_e2', '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}')
+          assembler.completeResponsesToolCall(0, {
+            id: 'fc_e2',
+            call_id: 'exp-st-2',
+            name: 'read_file_excerpt',
+            arguments: '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}',
+          })
+          return finalizeResponsesStreamTurn({
+            assembler,
+            completedResponse: {
+              status: 'completed',
+              output: [{
+                id: 'fc_e2',
+                type: 'function_call',
+                call_id: 'exp-st-2',
+                name: 'read_file_excerpt',
+                arguments: '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}',
+                status: 'completed',
+              }],
+              usage: { input_tokens: 185, output_tokens: 24, total_tokens: 209 },
+            },
+            sawTextDelta: true,
+            options,
+          })
+        }
+        clock.advance(12)
+        assembler.addTextDelta('已完成')
+        clock.advance(14)
+        assembler.addTextDelta('流式')
+        clock.advance(14)
+        assembler.addTextDelta('回答。')
+        return finalizeResponsesStreamTurn({
+          assembler,
+          completedResponse: {
+            status: 'completed',
+            output: [{
+              id: 'msg_e3',
+              type: 'message',
+              role: 'assistant',
+              status: 'completed',
+              content: [{ type: 'output_text', text: '已完成流式回答。', annotations: [] }],
+            }],
+            usage: { input_tokens: 250, output_tokens: 26, total_tokens: 276 },
+          },
+          sawTextDelta: true,
+          options,
+        })
+      },
+    }),
+  })
+  streamEvents.push(...streamExec.events)
+
+  // Truncated stream check (routes missing finishReason through production finalizeChatStreamTurn)
+  const truncExec = await runScenario({
+    taskId: 'exp-stream-truncated',
+    mode: 'model_chat',
+    prompt: '验证流式中断不误标完成 SECRET_PROMPT_PROBE_9842',
+    modelDelayMs: 30,
+    turns: [],
+    protocol: { apiMode: 'chat', streamed: true },
+    modelFactory: (clock, requests) => ({
+      async next(messages, _signal, options) {
+        requests.push(structuredClone(messages))
+        const assembler = new ToolCallStreamAssembler({ now: clock.now })
+        clock.advance(10)
+        assembler.addTextDelta('未完成的半截流式文本')
+        clock.advance(20)
+        return finalizeChatStreamTurn({
+          assembler,
+          finishReason: undefined,
+          usage: { status: 'unavailable' },
+          options,
+        })
+      },
+    }),
+  })
+
+  // Malformed chunk defenses check
+  const catches = (fn: () => void): boolean => {
+    try { fn(); return false } catch (error) { return error instanceof TaskError && error.stopReason === 'invalid_tool_call' }
+  }
+  const conflictIdBlocked = catches(() => {
+    const a = new ToolCallStreamAssembler()
+    a.addChatToolCallDelta({ index: 0, id: 'c1', function: { name: 'search_files' } })
+    a.addChatToolCallDelta({ index: 0, id: 'c2' })
+  })
+  const conflictNameBlocked = catches(() => {
+    const a = new ToolCallStreamAssembler()
+    a.addChatToolCallDelta({ index: 0, id: 'c1', function: { name: 'search_files' } })
+    a.addChatToolCallDelta({ index: 0, function: { name: 'read_file_excerpt' } })
+  })
+  const duplicateIdBlocked = catches(() => {
+    const a = new ToolCallStreamAssembler()
+    a.addChatToolCallDelta({ index: 0, id: 'dup', function: { name: 'search_files' } })
+    a.addChatToolCallDelta({ index: 1, id: 'dup', function: { name: 'search_files' } })
+  })
+  const oversizedArgsBlocked = catches(() => {
+    const a = new ToolCallStreamAssembler()
+    a.addChatToolCallDelta({ index: 0, id: 'big', function: { name: 'search_files', arguments: 'a'.repeat(MAX_TOOL_CALL_ARGUMENTS_BYTES + 1) } })
+  })
+
+  const modelSpans = streamExec.trace.spans.filter(span => span.kind === 'model')
+  const firstChunkSeries = modelSpans.map(span => span.meta?.firstChunkMs ?? -1)
+  const durationSeries = modelSpans.map(span => span.durationMs)
+  const finalRoundStartIdx = streamEvents.findIndex(e => e.stage === 'model' && e.message.includes('第 3 轮'))
+  const toolRoundDeltaCount = streamEvents.slice(0, Math.max(0, finalRoundStartIdx)).filter(e => e.stage === 'delta').length
+  const finalRoundDeltaCount = streamEvents.slice(Math.max(0, finalRoundStartIdx)).filter(e => e.stage === 'delta').length
+  const responsesInputTypes = responsesMapped.input.map(item => item.type)
+
+  const passed =
+    chatMapped.length === 6
+    && chatTools.length === 3
+    && responsesTools.length === 3
+    && responsesMapped.instructions === 'SYSTEM_PROTOCOL_BASE'
+    && JSON.stringify(responsesInputTypes) === JSON.stringify(['message', 'function_call', 'function_call_output', 'function_call', 'function_call_output'])
+    && streamExec.state === 'completed'
+    && toolRoundDeltaCount === 0
+    && finalRoundDeltaCount === 3
+    && JSON.stringify(firstChunkSeries) === JSON.stringify([15, 18, 12])
+    && JSON.stringify(durationSeries) === JSON.stringify([60, 60, 40])
+    && truncExec.state === 'failed'
+    && truncExec.stopReason === 'model_error'
+    && truncExec.events.filter(e => e.stage === 'delta').length === 0
+    && conflictIdBlocked
+    && conflictNameBlocked
+    && duplicateIdBlocked
+    && oversizedArgsBlocked
+
+  return {
+    passed,
+    description: '验证协议无关内部消息向 Chat Completions 与 Responses API 的等价映射、安全流式缓冲（工具轮次前导草稿不上屏，记录上游首块到达耗时 firstChunkMs 并与总模型耗时区分）、经生产终态校验的流式中断显式失败以及畸形分片防御。',
+    protocolMapping: {
+      chatMessageRoles: chatMapped.map(m => m.role),
+      responsesInstructionsExtracted: responsesMapped.instructions === 'SYSTEM_PROTOCOL_BASE',
+      responsesInputItemTypes: responsesInputTypes,
+      toolCountParity: chatTools.length === responsesTools.length,
+    },
+    streamingBuffering: {
+      toolRoundDeltaCount,
+      finalRoundDeltaCount,
+      modelSpanFirstChunkMs: firstChunkSeries,
+      modelSpanDurationMs: durationSeries,
+      firstChunkAlwaysLeqDuration: firstChunkSeries.every((ms, i) => ms >= 0 && ms <= durationSeries[i]!),
+    },
+    truncatedStream: {
+      state: truncExec.state,
+      stopReason: truncExec.stopReason,
+      leakedDeltaCount: truncExec.events.filter(e => e.stage === 'delta').length,
+    },
+    malformedStreamDefenses: {
+      conflictIdBlocked,
+      conflictNameBlocked,
+      duplicateIdBlocked,
+      oversizedArgsBlocked,
+    },
+  }
+}
+
+function runRedactionAllowlistProbe(): TaskTrace {
+  const recorder = new TraceRecorder({
+    taskId: 'eval-redaction-allowlist-probe',
+    mode: 'model_files',
+    now: () => 0,
+    startedAt: FIXED_STARTED_AT,
+    context: {
+      includedTurns: 1,
+      droppedTurns: 0,
+      estimatedChars: 64,
+      rawPrompt: 'SECRET_PROMPT_PROBE_9842',
+      apiKey: 'SYNTHETIC_API_TOKEN_PROBE_9842',
+    } as unknown as TraceContextMeta,
+    protocol: {
+      apiMode: 'responses',
+      streamed: true,
+      apiKey: 'SYNTHETIC_API_TOKEN_PROBE_9842',
+      authorization: 'Bearer SYNTHETIC_API_TOKEN_PROBE_9842',
+      baseURL: 'https://SYNTHETIC_API_TOKEN_PROBE_9842.example.invalid/v1',
+    } as unknown as TraceProtocolMeta,
+  })
+  const unsafeMeta = {
+    resultCount: 1,
+    scannedEntries: 1,
+    partial: false,
+    apiMode: 'responses' as const,
+    streamed: true,
+    firstChunkMs: 5,
+    prompt: 'SECRET_PROMPT_PROBE_9842',
+    content: 'SECRET_CONTENT_PROBE_7319',
+    relativePath: 'synthetic-secret-path/report-secret.txt',
+    absPath: 'C:\\Users\\synthetic\\report-secret.txt',
+    apiKey: 'SYNTHETIC_API_TOKEN_PROBE_9842',
+  } as unknown as TraceSpanMeta
+  recorder.startSpan('tool', 'C:\\Users\\synthetic\\SYNTHETIC_API_TOKEN_PROBE_9842', {
+    toolName: 'SYNTHETIC_API_TOKEN_PROBE_9842',
+    errorCode: 'C:\\Users\\bad',
+    meta: unsafeMeta,
+  }).end('ok', { meta: unsafeMeta })
+  return recorder.finish('completed', 'completed')
+}
+
 export async function runEvalSuite() {
-  const baselineScenarios = await runSuiteVariant('baseline')
-  const degradedScenarios = await runSuiteVariant('degraded')
-  const latencyExperiment = await runLatencyAndUsageExperiment()
+  const collectedTraces: TaskTrace[] = []
+  const baselineScenarios = await runSuiteVariant('baseline', collectedTraces)
+  const degradedScenarios = await runSuiteVariant('degraded', collectedTraces)
+  const latencyExperiment = await runLatencyAndUsageExperiment(collectedTraces)
   const contextPruningExperiment = runContextPruningExperiment()
+  const protocolAndStreamingExperiment = await runProtocolAndStreamingExperiment(collectedTraces)
+  collectedTraces.push(runRedactionAllowlistProbe())
 
   const regressions = baselineScenarios
     .map((base, index) => {
@@ -1025,7 +1580,7 @@ export async function runEvalSuite() {
   const report = {
     schemaVersion: 1 as const,
     generatedAt: FIXED_STARTED_AT,
-    scope: '离线确定性控制流评测：复用生产 runAgent / toolCatalog / parseToolCall / TraceRecorder / SessionStore / pruneProtocolMessages，使用可控时钟、脚本模型与合成文件夹具；仅验证控制流、权限边界、多轮上下文原子裁剪、跨轮隐私隔离、耗时归因与脱敏不变量，不代表外部真实模型能力。',
+    scope: '离线确定性控制流评测：复用生产 runAgent / toolCatalog / parseToolCall / TraceRecorder / SessionStore / pruneProtocolMessages / protocol 映射、ToolCallStreamAssembler 与 finalizeChatStreamTurn / finalizeResponsesStreamTurn，使用可控时钟、脚本模型与合成文件夹具；仅验证控制流、权限边界、双协议一致性、安全流式缓冲与断流处理、多轮上下文原子裁剪、跨轮隐私隔离、耗时归因与脱敏不变量，不代表外部真实模型能力。',
     summary: {
       totalScenarios: baselineScenarios.length,
       passedScenarios: baselineScenarios.filter(item => item.passed).length,
@@ -1049,16 +1604,22 @@ export async function runEvalSuite() {
       },
       latencyAttributionAndUsageBoundary: latencyExperiment,
       contextPruningComparison: contextPruningExperiment,
+      protocolAndStreamingParity: protocolAndStreamingExperiment,
     },
     redactionAudit: {
       categoriesChecked: SYNTHETIC_PROBES.map(probe => probe.category),
+      rawTracesScanned: collectedTraces.length,
+      reportScanned: true,
       leakedCategories: [] as string[],
       passed: true,
     },
   }
 
-  const serialized = JSON.stringify(report)
-  const leaked = SYNTHETIC_PROBES.filter(probe => serialized.includes(probe.literal)).map(probe => probe.category)
+  const serializedTraces = JSON.stringify(collectedTraces)
+  const serializedReport = JSON.stringify(report)
+  const leaked = SYNTHETIC_PROBES
+    .filter(probe => serializedTraces.includes(probe.literal) || serializedReport.includes(probe.literal))
+    .map(probe => probe.category)
   report.redactionAudit.leakedCategories = leaked
   report.redactionAudit.passed = leaked.length === 0
 
@@ -1071,7 +1632,7 @@ if (isMain) {
   const args = process.argv.slice(2)
   const checkMode = args.includes('--check')
   const outFlagIndex = args.indexOf('--out')
-  const defaultReportPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/code/chapter-05/05-eval-report.json')
+  const defaultReportPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/code/chapter-06/06-eval-report.json')
   const targetPath = outFlagIndex >= 0 && args[outFlagIndex + 1] ? resolve(args[outFlagIndex + 1]!) : defaultReportPath
 
   const report = await runEvalSuite()
@@ -1080,6 +1641,7 @@ if (isMain) {
   assert.equal(report.experiments.controlledDegradation.evaluatorAssertionSelfChecks.length, 1, 'Expected 1 evaluator assertion self-check on dishonest partial answer')
   assert.equal(report.experiments.latencyAttributionAndUsageBoundary.passed, true, 'Latency attribution and partial usage experiment failed')
   assert.equal(report.experiments.contextPruningComparison.passed, true, 'Context pruning comparison experiment failed')
+  assert.equal(report.experiments.protocolAndStreamingParity.passed, true, 'Protocol and streaming parity experiment failed')
   assert.equal(report.redactionAudit.passed, true, `Redaction leak detected: ${report.redactionAudit.leakedCategories.join(', ')}`)
 
   const formatted = `${JSON.stringify(report, null, 2)}\n`

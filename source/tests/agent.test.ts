@@ -6,6 +6,7 @@ import type { ModelClient, ModelTurn, Message } from '../src/model.ts'
 import { RecoverableToolError, TaskCancelled, TaskError } from '../src/contracts.ts'
 import type { SystemStatus, TaskEvent } from '../src/contracts.ts'
 import type { FileExcerpt } from '../src/file-excerpt.ts'
+import { toChatTools, toResponsesTools } from '../src/protocol.ts'
 import { availableTools, modelTools, parseToolCall } from '../src/tools.ts'
 import { TraceRecorder } from '../src/trace.ts'
 
@@ -90,7 +91,10 @@ test('empty answer is not accepted as task completion', async () => {
 
 test('catalog schema and runtime tool sets agree; parse is stricter than schema', () => {
   for (const enabled of [false, true]) {
-    assert.deepEqual(modelTools(enabled).map(tool => tool.type === 'function' && tool.function.name), availableTools(enabled).map(tool => tool.name))
+    const definitions = modelTools(enabled)
+    assert.deepEqual(definitions.map(tool => tool.name), availableTools(enabled).map(tool => tool.name))
+    assert.deepEqual(toChatTools(definitions).map(tool => tool.type === 'function' && tool.function.name), availableTools(enabled).map(tool => tool.name))
+    assert.deepEqual(toResponsesTools(definitions).map(tool => tool.name), availableTools(enabled).map(tool => tool.name))
   }
   assert.deepEqual(availableTools(false).map(tool => tool.name), ['get_system_status'])
   assert.deepEqual(availableTools(true).map(tool => tool.name), ['get_system_status', 'search_files', 'read_file_excerpt'])

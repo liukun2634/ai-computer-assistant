@@ -138,6 +138,7 @@ export async function readFileExcerpt(
 
   const metadata = hiddenFilter(signal)
   let targetPath = ''
+  let targetStats: { dev: number; ino: number } | undefined
   try {
     let current = canonicalRoot
     for (let index = 0; index < segments.length; index++) {
@@ -179,6 +180,9 @@ export async function readFileExcerpt(
           throw new TaskError(`文件大小超过 ${limits.maxFileBytes} 字节上限，已拒绝读取。`)
         }
         targetPath = canonicalCurrent
+        if (typeof stats.dev === 'number' && Number.isFinite(stats.dev) && typeof stats.ino === 'number' && Number.isFinite(stats.ino)) {
+          targetStats = { dev: stats.dev, ino: stats.ino }
+        }
       } else if (!stats.isDirectory()) {
         throw new TaskError('路径中间段不是目录。')
       }
@@ -201,6 +205,14 @@ export async function readFileExcerpt(
     const fileStats = await handle.stat()
     signal.throwIfAborted()
     if (!fileStats.isFile()) throw new TaskError('目标不是普通文件。')
+    if (
+      targetStats !== undefined
+      && typeof fileStats.dev === 'number' && Number.isFinite(fileStats.dev)
+      && typeof fileStats.ino === 'number' && Number.isFinite(fileStats.ino)
+      && (fileStats.dev !== targetStats.dev || fileStats.ino !== targetStats.ino)
+    ) {
+      throw new TaskError('目标文件在打开前后发生变化，已拒绝读取。', 'tool_error')
+    }
     if (fileStats.size > limits.maxFileBytes) {
       throw new TaskError(`文件大小超过 ${limits.maxFileBytes} 字节上限，已拒绝读取。`)
     }

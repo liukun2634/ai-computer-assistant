@@ -1,8 +1,9 @@
 import { RecoverableToolError, TaskCancelled, TaskError } from './contracts.ts'
-import type { SystemStatus, TaskEvent, TaskRequest, TaskResult } from './contracts.ts'
+import type { SystemStatus, TaskEvent, TaskRequest, TaskResult, TraceSpanMeta } from './contracts.ts'
 import type { ExcerptArgs, FileExcerpt } from './file-excerpt.ts'
 import type { SearchResult } from './file-search.ts'
-import type { Message, ModelClient, ModelTurn } from './model.ts'
+import type { ModelClient, ModelTurn } from './model.ts'
+import type { Message } from './protocol.ts'
 import { parseToolCall } from './tools.ts'
 import type { ToolOutput } from './tools.ts'
 import { validateToolPairing } from './session.ts'
@@ -77,7 +78,13 @@ export async function runAgent(
     const modelSpan = trace?.startSpan('model', 'model.turn', { round })
     let turn: ModelTurn
     try {
-      turn = await model.next(messages, signal)
+      turn = await model.next(messages, signal, {
+        onDelta: chunk => {
+          if (chunk.length > 0 && !signal.aborted) {
+            emit({ taskId: request.taskId, stage: 'delta', message: chunk })
+          }
+        },
+      })
     } catch (error) {
       if (signal.aborted) {
         modelSpan?.end('cancelled')
@@ -90,7 +97,15 @@ export async function runAgent(
     }
     const finishReason = turn.finishReason ?? (turn.calls.length > 0 ? 'tool_calls' : 'stop')
     const usage = normalizeTokenUsage(turn.usage)
-    modelSpan?.end(signal.aborted ? 'cancelled' : 'ok', { finishReason, usage })
+    const modelMeta: TraceSpanMeta = {}
+    if (turn.apiMode !== undefined) modelMeta.apiMode = turn.apiMode
+    if (turn.streamed !== undefined) modelMeta.streamed = turn.streamed
+    if (turn.firstChunkMs !== undefined) modelMeta.firstChunkMs = turn.firstChunkMs
+    modelSpan?.end(signal.aborted ? 'cancelled' : 'ok', {
+      finishReason,
+      usage,
+      ...(Object.keys(modelMeta).length > 0 ? { meta: modelMeta } : {}),
+    })
     signal.throwIfAborted()
     if (!turn.calls.length) {
       if (!turn.content?.trim()) throw new TaskError('模型没有返回可显示的回答。', 'model_error')

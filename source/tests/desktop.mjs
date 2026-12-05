@@ -13,6 +13,7 @@ const require = createRequire(import.meta.url)
 const artifacts = join(root, 'test-results')
 mkdirSync(artifacts, { recursive: true })
 const requests = []
+const requestUrls = []
 let scenario = 'status'
 let includeUsage = true
 let delayedRequestEntered = null
@@ -29,13 +30,35 @@ await writeFile(join(searchRoot, 'notes', 'report-draft.txt'), [
 ].join('\n'), 'utf8')
 await writeFile(join(searchRoot, 'notes', 'long-preview.txt'), Array.from({ length: 40 }, (_, i) => `LINE_${i + 1}:${'a'.repeat(110)}"\\`).join('\n'), 'utf8')
 await writeFile(join(searchRoot, '.env'), 'not a credential; synthetic fixture')
+function writeSse(response, payload, eventName) {
+  if (eventName) response.write(`event: ${eventName}\n`)
+  response.write(`data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`)
+}
 const server = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   requests.push(body)
-  const toolMessages = body.messages.filter(message => message.role === 'tool')
-  const toolResult = toolMessages.at(-1)
+  requestUrls.push(request.url ?? '')
+  const isResponses = (request.url ?? '').endsWith('/responses')
+  const isStream = body.stream === true
+  const toolCount = isResponses
+    ? (Array.isArray(body.input) ? body.input : []).filter(item => item.type === 'function_call_output').length
+    : (Array.isArray(body.messages) ? body.messages : []).filter(message => message.role === 'tool').length
+
+  if (scenario === 'stream-truncated' && isStream) {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
+    if (isResponses) {
+      writeSse(response, { type: 'response.created', sequence_number: 1, response: { id: 'resp-trunc', object: 'response', status: 'in_progress', output: [] } }, 'response.created')
+      writeSse(response, { type: 'response.output_text.delta', sequence_number: 2, item_id: 'msg-trunc', output_index: 0, content_index: 0, delta: '半截未完成内容：', logprobs: [] }, 'response.output_text.delta')
+      writeSse(response, { type: 'response.output_text.delta', sequence_number: 3, item_id: 'msg-trunc', output_index: 0, content_index: 0, delta: '连接即将断开', logprobs: [] }, 'response.output_text.delta')
+    } else {
+      writeSse(response, { id: 'chat-trunc', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [{ index: 0, delta: { content: '半截未完成内容' }, finish_reason: null }] })
+    }
+    response.end()
+    return
+  }
+
   let message
   if (scenario === 'delayed-session') {
     delayedRequestEntered?.()
@@ -48,33 +71,140 @@ const server = createServer(async (request, response) => {
   } else if (scenario === 'session-followup') {
     message = { role: 'assistant', content: '模拟模型：已参考带时间戳的历史采样上下文回答上一轮总内存；如需当前实时数值请重新调用只读状态采样。' }
   } else if (scenario === 'excerpt') {
-    if (toolMessages.length === 0) {
+    if (toolCount === 0) {
       message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-excerpt-search', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }] }
-    } else if (toolMessages.length === 1) {
+    } else if (toolCount === 1) {
       message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-excerpt-read', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"notes/report-draft.txt","startLine":1,"lineCount":4}' } }] }
     } else {
-      message = { role: 'assistant', content: '模拟模型：已查找并读取 notes/report-draft.txt 第 1-4 行摘录。正文显示只读摘录验证完成，其中的标签文本按纯文本保留。' }
+      message = {
+        role: 'assistant',
+        content: isResponses
+          ? '模拟模型（Responses 流式）：已查找并读取 notes/report-draft.txt 第 1-4 行摘录。正文显示只读摘录验证完成，标签 <img src=x onerror=alert(1)> 按纯文本保留。'
+          : '模拟模型：已查找并读取 notes/report-draft.txt 第 1-4 行摘录。正文显示只读摘录验证完成，其中的标签文本按纯文本保留。',
+      }
     }
   } else if (scenario === 'long-excerpt') {
-    if (toolMessages.length === 0) {
+    if (toolCount === 0) {
       message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-long-search', type: 'function', function: { name: 'search_files', arguments: '{"query":"long-preview"}' } }] }
-    } else if (toolMessages.length === 1) {
+    } else if (toolCount === 1) {
       message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-long-read', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"notes/long-preview.txt","startLine":1,"lineCount":40}' } }] }
     } else {
       message = { role: 'assistant', content: '模拟模型：已收到长正文摘录。' }
     }
-  } else if (toolResult) {
+  } else if (toolCount > 0) {
     message = { role: 'assistant', content: scenario === 'search' ? '模拟模型：在本轮授权目录中找到两条 report 文件名。未读取文件正文。' : '测试响应：已收到只读工具返回的真实数据。CPU 为短窗口采样，不能据此判断持续故障。' }
   } else {
     message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-desktop-fixture', type: 'function', function: scenario === 'search' ? { name: 'search_files', arguments: '{"query":"report"}' } : { name: 'get_system_status', arguments: '{}' } }] }
   }
+
+  const promptTokens = 140 + toolCount * 45
+  const completionTokens = 26 + toolCount * 8
+  const totalTokens = 166 + toolCount * 53
+
+  if (isResponses) {
+    const respUsage = includeUsage
+      ? { input_tokens: promptTokens, output_tokens: completionTokens, total_tokens: totalTokens }
+      : undefined
+    const output = message.refusal
+      ? [{ id: 'msg_ref', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'refusal', refusal: message.refusal }] }]
+      : message.tool_calls
+        ? message.tool_calls.map((tc, idx) => ({
+            id: `fc_${toolCount}_${idx}`,
+            type: 'function_call',
+            call_id: tc.id,
+            name: tc.function.name,
+            arguments: tc.function.arguments,
+            status: 'completed',
+          }))
+        : [{ id: `msg_${toolCount}`, type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: message.content ?? '', annotations: [] }] }]
+
+    if (!isStream) {
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({
+        id: 'response-fixture',
+        object: 'response',
+        created_at: 0,
+        status: 'completed',
+        model: 'local-fixture',
+        output,
+        ...(respUsage ? { usage: respUsage } : {}),
+      }))
+      return
+    }
+
+    await new Promise(resolveTick => setTimeout(resolveTick, 10))
+    response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
+    let seq = 1
+    writeSse(response, { type: 'response.created', sequence_number: seq++, response: { id: 'response-stream-fixture', object: 'response', status: 'in_progress', output: [] } }, 'response.created')
+    if (message.refusal) {
+      writeSse(response, { type: 'response.refusal.delta', sequence_number: seq++, item_id: 'msg_ref', output_index: 0, content_index: 0, delta: message.refusal }, 'response.refusal.delta')
+      response.end()
+      return
+    }
+    if (message.tool_calls) {
+      if (toolCount === 0) {
+        writeSse(response, { type: 'response.output_text.delta', sequence_number: seq++, item_id: 'msg_draft', output_index: 0, content_index: 0, delta: '草稿：正在准备查找文件...', logprobs: [] }, 'response.output_text.delta')
+      }
+      const tc = message.tool_calls[0]
+      const itemId = `fc_${toolCount}_0`
+      const outIdx = toolCount === 0 ? 1 : 0
+      writeSse(response, { type: 'response.output_item.added', sequence_number: seq++, output_index: outIdx, item: { id: itemId, type: 'function_call', call_id: tc.id, name: tc.function.name, arguments: '', status: 'in_progress' } }, 'response.output_item.added')
+      const mid = Math.max(1, Math.floor(tc.function.arguments.length / 2))
+      writeSse(response, { type: 'response.function_call_arguments.delta', sequence_number: seq++, item_id: itemId, output_index: outIdx, delta: tc.function.arguments.slice(0, mid) }, 'response.function_call_arguments.delta')
+      writeSse(response, { type: 'response.function_call_arguments.delta', sequence_number: seq++, item_id: itemId, output_index: outIdx, delta: tc.function.arguments.slice(mid) }, 'response.function_call_arguments.delta')
+      const doneItem = { id: itemId, type: 'function_call', call_id: tc.id, name: tc.function.name, arguments: tc.function.arguments, status: 'completed' }
+      writeSse(response, { type: 'response.output_item.done', sequence_number: seq++, output_index: outIdx, item: doneItem }, 'response.output_item.done')
+      writeSse(response, { type: 'response.completed', sequence_number: seq++, response: { id: 'response-stream-fixture', object: 'response', status: 'completed', output: [doneItem], ...(respUsage ? { usage: respUsage } : {}) } }, 'response.completed')
+    } else {
+      const fullText = message.content ?? ''
+      const chunkSize = Math.max(1, Math.ceil(fullText.length / 3))
+      for (let offset = 0; offset < fullText.length; offset += chunkSize) {
+        writeSse(response, { type: 'response.output_text.delta', sequence_number: seq++, item_id: 'msg_final', output_index: 0, content_index: 0, delta: fullText.slice(offset, offset + chunkSize), logprobs: [] }, 'response.output_text.delta')
+      }
+      const doneMsg = { id: 'msg_final', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: fullText, annotations: [] }] }
+      writeSse(response, { type: 'response.output_item.done', sequence_number: seq++, output_index: 0, item: doneMsg }, 'response.output_item.done')
+      writeSse(response, { type: 'response.completed', sequence_number: seq++, response: { id: 'response-stream-fixture', object: 'response', status: 'completed', output: [doneMsg], ...(respUsage ? { usage: respUsage } : {}) } }, 'response.completed')
+    }
+    response.end()
+    return
+  }
+
   const usage = includeUsage
     ? {
-        prompt_tokens: 140 + toolMessages.length * 45,
-        completion_tokens: 26 + toolMessages.length * 8,
-        total_tokens: 166 + toolMessages.length * 53,
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: totalTokens,
       }
     : undefined
+
+  if (isStream) {
+    await new Promise(resolveTick => setTimeout(resolveTick, 10))
+    response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
+    if (message.refusal) {
+      writeSse(response, { id: 'chat-stream-ref', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [{ index: 0, delta: { refusal: message.refusal }, finish_reason: null }] })
+      writeSse(response, { id: 'chat-stream-ref', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
+    } else if (message.tool_calls) {
+      const tc = message.tool_calls[0]
+      const mid = Math.max(1, Math.floor(tc.function.arguments.length / 2))
+      writeSse(response, { id: 'chat-stream-tc', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: tc.id, type: 'function', function: { name: tc.function.name, arguments: tc.function.arguments.slice(0, mid) } }] }, finish_reason: null }] })
+      writeSse(response, { id: 'chat-stream-tc', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: tc.function.arguments.slice(mid) } }] }, finish_reason: null }] })
+      writeSse(response, { id: 'chat-stream-tc', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })
+    } else {
+      const fullText = message.content ?? ''
+      const chunkSize = Math.max(1, Math.ceil(fullText.length / 3))
+      for (let offset = 0; offset < fullText.length; offset += chunkSize) {
+        writeSse(response, { id: 'chat-stream-txt', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [{ index: 0, delta: { content: fullText.slice(offset, offset + chunkSize) }, finish_reason: null }] })
+      }
+      writeSse(response, { id: 'chat-stream-txt', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
+    }
+    if (usage) {
+      writeSse(response, { id: 'chat-stream-usage', object: 'chat.completion.chunk', created: 0, model: 'local-fixture', choices: [], usage })
+    }
+    writeSse(response, '[DONE]')
+    response.end()
+    return
+  }
+
   response.writeHead(200, { 'Content-Type': 'application/json' })
   response.end(JSON.stringify({
     id: 'completion-fixture',
@@ -643,6 +773,92 @@ try {
   await page.locator('#clear-session').click()
   await page.waitForFunction(() => document.getElementById('session-state').textContent.includes('当前会话：0 轮'))
   pass('clear-session resets in-memory session and UI, and subsequent turn sends no prior history')
+
+  // Chapter 6: Responses API + safe SSE streaming multi-step chain, single converged bubble, protocol & firstChunkMs trace UI, and screenshot
+  await application.evaluate(() => {
+    process.env.ASSISTANT_MODEL = 'local-fixture'
+    process.env.ASSISTANT_API_MODE = 'responses'
+    process.env.ASSISTANT_STREAM = 'true'
+  })
+  scenario = 'excerpt'
+  await page.reload()
+  await page.waitForSelector('#task-input')
+  await dialogs([1, 1, 1])
+  const beforeResponsesStream = requests.length
+  await page.locator('#select-directory').click()
+  await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已选择'))
+  await page.locator('#file-mode').check()
+  await page.locator('#task-input').fill('查找 report-draft 草稿并读取第 1 到 4 行正文摘录')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(requests.length - beforeResponsesStream, 3)
+  assert.equal(requestUrls.slice(beforeResponsesStream).every(url => url.endsWith('/responses')), true)
+  assert.equal(requests.slice(beforeResponsesStream).every(req => req.stream === true), true)
+  const respStreamConfirmations = await application.evaluate(() => globalThis.confirmations)
+  assert.equal(respStreamConfirmations.length, 3)
+  for (const confirmation of respStreamConfirmations) {
+    assert.equal(confirmation.defaultId, 0)
+    assert.equal(confirmation.cancelId, 0)
+    assert.ok(confirmation.message.includes(new URL(environment.ASSISTANT_BASE_URL).host))
+    assert.ok(confirmation.message.includes('本机服务'))
+    assert.ok(confirmation.message.includes('responses'))
+    assert.ok(confirmation.message.includes('流式'))
+    assert.equal(confirmation.detail.includes(searchRoot), false)
+    assert.equal(confirmation.detail.includes('synthetic-scope'), false)
+  }
+  assert.equal(await page.locator('.message.assistant').count(), 1)
+  assert.equal(await page.locator('.message.streaming').count(), 0)
+  assert.equal(await page.locator('.message.assistant img').count(), 0)
+  const streamedAnswerText = await page.locator('.message.assistant').first().textContent()
+  assert.ok(streamedAnswerText.includes('Responses 流式'))
+  assert.ok(streamedAnswerText.includes('<img src=x onerror=alert(1)>'))
+  assert.equal(streamedAnswerText.includes('草稿：正在准备查找文件'), false)
+  assert.equal(await page.locator('#events li[data-stage="delta"]').count(), 0)
+  assert.equal(await page.locator('#trace-protocol-row').isVisible(), true)
+  assert.equal(await page.locator('#trace-protocol').textContent(), '协议：responses · 流式')
+  const modelSpanItems = await page.locator('#trace-spans li[data-kind="model"]').allTextContents()
+  assert.equal(modelSpanItems.length, 3)
+  for (const itemText of modelSpanItems) {
+    assert.match(itemText, /首块 \d+ ms/)
+  }
+  const respSpansText = await page.locator('#trace-spans').textContent()
+  for (const forbidden of ['report-draft.txt', '合成周报', 'synthetic-scope', searchRoot, 'local-test-only']) {
+    assert.equal(respSpansText.includes(forbidden), false, `Responses streaming trace UI leaked: ${forbidden}`)
+  }
+  await page.locator('#timeline-heading').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: join(artifacts, 'protocol-streaming.png'), fullPage: true, animations: 'disabled' })
+  pass('responses + streaming completes multi-step file excerpt with 3 approvals, single plain-text bubble, protocol/firstChunkMs trace UI, and 0 leaks')
+
+  // Chapter 6: truncated stream fails explicitly without leaving a half-finished completed bubble; invalid config fast-fails
+  scenario = 'stream-truncated'
+  const assistantCountBeforeTrunc = await page.locator('.message.assistant').count()
+  await page.locator('#file-mode').uncheck()
+  await page.locator('#task-input').fill('测试流式半途断流')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '未完成')
+  assert.equal(await page.locator('.message.assistant').count(), assistantCountBeforeTrunc)
+  assert.equal(await page.locator('.message.streaming').count(), 0)
+  assert.equal(await page.locator('#trace-status').textContent(), '模型响应异常')
+  assert.equal(await page.locator('#trace-status').getAttribute('data-stop-reason'), 'model_error')
+  assert.ok((await page.locator('.message.error').last().textContent()).includes('中断'))
+  const beforeInvalidConfig = requests.length
+  await application.evaluate(() => { process.env.ASSISTANT_API_MODE = 'unsupported-mode' })
+  const invalidModeResult = await page.evaluate(() => window.assistant.run({ taskId: 'bad-api-mode', text: '测试非法协议' }))
+  assert.equal(invalidModeResult.state, 'failed')
+  assert.equal(invalidModeResult.stopReason, 'config_error')
+  await application.evaluate(() => {
+    process.env.ASSISTANT_API_MODE = 'responses'
+    process.env.ASSISTANT_STREAM = 'maybe'
+  })
+  const invalidStreamResult = await page.evaluate(() => window.assistant.run({ taskId: 'bad-stream-flag', text: '测试非法流式开关' }))
+  assert.equal(invalidStreamResult.state, 'failed')
+  assert.equal(invalidStreamResult.stopReason, 'config_error')
+  assert.equal(requests.length, beforeInvalidConfig)
+  await application.evaluate(() => {
+    delete process.env.ASSISTANT_API_MODE
+    delete process.env.ASSISTANT_STREAM
+  })
+  pass('truncated SSE stream fails explicitly with no partial completed bubble, and invalid protocol/stream env config fast-fails')
   scenario = 'status'
 
   await application.evaluate(() => { process.env.ASSISTANT_MODEL = 'local-fixture' })

@@ -42,6 +42,7 @@ const sessionMode = element<HTMLInputElement>('session-mode')
 const clearSessionButton = element<HTMLButtonElement>('clear-session')
 const sessionState = element('session-state')
 let activeTask: string | null = null
+let streamingBubble: { taskId: string; article: HTMLElement; content: HTMLParagraphElement } | null = null
 let composing = false
 let choosing = false
 let clearing = false
@@ -80,6 +81,32 @@ function refreshInput(): void {
   inspect.disabled = busy
 }
 
+function clearStreamingBubble(): void {
+  streamingBubble?.article.remove()
+  streamingBubble = null
+}
+
+function appendStreamingDelta(taskId: string, chunk: string): void {
+  if (!chunk) return
+  if (!streamingBubble || streamingBubble.taskId !== taskId) {
+    clearStreamingBubble()
+    messages.querySelector('.empty')?.remove()
+    const article = document.createElement('article')
+    article.className = 'message assistant streaming'
+    const heading = document.createElement('span')
+    heading.className = 'message-role'
+    heading.textContent = '助手'
+    const content = document.createElement('p')
+    content.textContent = chunk
+    article.append(heading, content)
+    messages.append(article)
+    streamingBubble = { taskId, article, content }
+  } else {
+    streamingBubble.content.textContent = (streamingBubble.content.textContent ?? '') + chunk
+  }
+  streamingBubble.article.scrollIntoView({ block: 'nearest' })
+}
+
 function appendMessage(role: 'user' | 'assistant' | 'error', text: string): void {
   messages.querySelector('.empty')?.remove()
   const message = document.createElement('article')
@@ -110,6 +137,8 @@ function resetTraceRunning(): void {
   status.textContent = '运行中'
   delete status.dataset.stopReason
   element('trace-summary').dataset.ready = 'false'
+  element('trace-protocol-row').hidden = true
+  element('trace-protocol').textContent = '--'
   element('trace-duration').textContent = '统计中…'
   element('trace-counts').textContent = '统计中…'
   element('trace-usage').textContent = '等待任务结束'
@@ -121,6 +150,13 @@ function renderTrace(trace: TaskTrace): void {
   status.textContent = STOP_REASON_LABELS[trace.stopReason]
   status.dataset.stopReason = trace.stopReason
   element('trace-summary').dataset.ready = 'true'
+  if (trace.protocol) {
+    element('trace-protocol-row').hidden = false
+    element('trace-protocol').textContent = `协议：${trace.protocol.apiMode} · ${trace.protocol.streamed ? '流式' : '非流式'}`
+  } else {
+    element('trace-protocol-row').hidden = true
+    element('trace-protocol').textContent = '--'
+  }
   element('trace-duration').textContent = `总计 ${trace.durationMs} ms（模型 ${trace.totalsMs.model} / 工具 ${trace.totalsMs.tool} / 审批 ${trace.totalsMs.approval} / 自纠 ${trace.totalsMs.recovery} ms）`
   const contextSuffix = trace.context
     ? ` · 上下文 ${trace.context.includedTurns} 轮（裁剪 ${trace.context.droppedTurns}，约 ${trace.context.estimatedChars} 字符）`
@@ -140,6 +176,7 @@ function renderTrace(trace: TaskTrace): void {
       `${span.durationMs} ms`,
       SPAN_OUTCOME_LABELS[span.outcome],
     ]
+    if (span.kind === 'model' && span.meta?.firstChunkMs !== undefined) parts.push(`首块 ${span.meta.firstChunkMs} ms`)
     if (span.errorCode) parts.push(span.errorCode)
     if (span.meta?.partial) parts.push('部分结果')
     if (span.meta?.truncated) parts.push('已截断')
@@ -158,6 +195,7 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   if (!direct && (!text || text.length > MAX_INPUT_LENGTH)) return
   const taskId = crypto.randomUUID()
   activeTask = taskId
+  clearStreamingBubble()
   input.disabled = true
   inspect.disabled = true
   cancel.hidden = false
@@ -189,7 +227,19 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
           ? await window.assistant.runFiles({ taskId, text, useSession })
           : await window.assistant.run({ taskId, text, useSession })
     if (result.taskId !== activeTask) throw new Error('Task mismatch')
-    appendMessage(result.state !== 'completed' ? 'error' : 'assistant', result.text)
+    if (result.state === 'completed') {
+      if (streamingBubble && streamingBubble.taskId === taskId) {
+        streamingBubble.article.className = 'message assistant'
+        streamingBubble.content.textContent = result.text
+        streamingBubble.article.scrollIntoView({ block: 'nearest' })
+        streamingBubble = null
+      } else {
+        appendMessage('assistant', result.text)
+      }
+    } else {
+      clearStreamingBubble()
+      appendMessage('error', result.text)
+    }
     if (result.session) renderSession(result.session)
     if (result.trace) renderTrace(result.trace)
     if (result.snapshot) showSnapshot(result.snapshot, direct)
@@ -215,12 +265,15 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
     element('state').textContent = result.state === 'completed' ? '已完成' : result.state === 'cancelled' ? '已取消' : '未完成'
     if (mode === 'model' && result.state === 'completed') input.value = ''
   } catch {
+    clearStreamingBubble()
     appendMessage('error', '任务请求失败，输入已保留。')
     element('state').textContent = '未完成'
     const status = element('trace-status')
     status.textContent = '请求异常'
     delete status.dataset.stopReason
     element('trace-summary').dataset.ready = 'false'
+    element('trace-protocol-row').hidden = true
+    element('trace-protocol').textContent = '--'
     element('trace-duration').textContent = '--'
     element('trace-counts').textContent = '--'
     element('trace-usage').textContent = '模型未返回 Token 用量'
@@ -267,6 +320,7 @@ clearSessionButton.addEventListener('click', async () => {
   refreshInput()
   try {
     const snapshot = await window.assistant.clearSession()
+    clearStreamingBubble()
     renderSession(snapshot)
     const emptyMsg = document.createElement('p')
     emptyMsg.className = 'empty'
@@ -283,6 +337,8 @@ clearSessionButton.addEventListener('click', async () => {
     traceStatus.textContent = '暂无观测记录'
     delete traceStatus.dataset.stopReason
     element('trace-summary').dataset.ready = 'false'
+    element('trace-protocol-row').hidden = true
+    element('trace-protocol').textContent = '--'
     element('trace-duration').textContent = '--'
     element('trace-counts').textContent = '--'
     element('trace-usage').textContent = '--'
@@ -315,6 +371,10 @@ cancel.addEventListener('click', async () => {
 })
 const unsubscribe = window.assistant.onEvent(event => {
   if (event.taskId !== activeTask) return
+  if (event.stage === 'delta') {
+    appendStreamingDelta(event.taskId, event.message)
+    return
+  }
   const item = document.createElement('li')
   item.dataset.stage = event.stage
   item.textContent = event.message

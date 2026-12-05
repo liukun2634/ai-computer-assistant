@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -246,6 +246,48 @@ test('readFileExcerpt enforces post-open fstat and streaming growth limits and a
   )
   assert.equal(readCount, 2)
   assert.equal(closedAfterGrowth, true)
+})
+
+test('readFileExcerpt fatally rejects post-open handle identity mismatch and closes handle', async context => {
+  const fixture = await mkdtemp(join(tmpdir(), 'assistant-excerpt-identity-'))
+  context.after(() => rm(fixture, { recursive: true, force: true }))
+  const targetFile = join(fixture, 'target.txt')
+  await writeFile(targetFile, 'ok\n', 'utf8')
+  const beforeStats = await lstat(targetFile)
+  const mutatedIno = beforeStats.ino === 1 ? 2 : 1
+  assert.notEqual(mutatedIno, beforeStats.ino)
+
+  let readCalled = false
+  let closed = false
+  await assert.rejects(
+    readFileExcerpt(
+      fixture,
+      new Set(['target.txt']),
+      { path: 'target.txt', startLine: 1, lineCount: 5 },
+      signal(),
+      EXCERPT_LIMITS,
+      (async () => ({
+        async stat() {
+          return {
+            isFile: () => true,
+            size: beforeStats.size,
+            dev: beforeStats.dev,
+            ino: mutatedIno,
+          }
+        },
+        async read() {
+          readCalled = true
+          throw new Error('should not read after file identity mismatch')
+        },
+        async close() {
+          closed = true
+        },
+      })) as unknown as typeof import('node:fs/promises').open,
+    ),
+    error => error instanceof TaskError && !(error instanceof RecoverableToolError) && error.stopReason === 'tool_error',
+  )
+  assert.equal(readCalled, false)
+  assert.equal(closed, true)
 })
 
 test('formatExcerptConfirmDetail truncates long previews on valid JSON escape boundaries', () => {

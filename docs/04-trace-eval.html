@@ -24,8 +24,8 @@
         <a href="02-file-search.html"><span class="nav-number">02</span><span class="nav-text">找文件，先把权限说清楚<small class="nav-concept">Tool Catalog · 权限边界与 HITL 审批</small></span></a>
         <a href="03-file-excerpt.html"><span class="nav-number">03</span><span class="nav-text">读一小段正文，学会多步与自纠<small class="nav-concept">多步工具链 · 错误分层与提示注入边界</small></span></a>
         <a href="04-trace-eval.html" aria-current="page"><span class="nav-number">04</span><span class="nav-text">让每次调用可观测、可回归评测<small class="nav-concept">脱敏 Trace · Token 归因与离线 Eval</small></span></a>
+        <a href="05-context-memory.html"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
         <p class="nav-heading">接下来探索</p>
-        <span class="nav-planned">多轮上下文与记忆管理 <small>待更新</small></span>
         <span class="nav-planned">协议适配与流式响应 <small>待更新</small></span>
         <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
       </nav>
@@ -114,7 +114,7 @@
             <tr><td><a href="code/chapter-04/src/tools.ts.txt">src/tools.ts</a>、<a href="code/chapter-04/src/file-search.ts.txt">file-search.ts</a>、<a href="code/chapter-04/src/file-excerpt.ts.txt">file-excerpt.ts</a></td><td>为未开放工具、非法额外字段、路径穿越及未命中 <code>allowedPaths</code> 的致命错误统一标注 <code>stopReason: 'invalid_tool_call'</code>。</td></tr>
             <tr><td><a href="code/chapter-04/src/renderer.ts.txt">src/renderer.ts</a>、<a href="code/chapter-04/src/index.html.txt">index.html</a>、<a href="code/chapter-04/src/style.css.txt">style.css</a></td><td>在右侧“任务过程”区新增精简观测摘要与脱敏步骤跨度列表，全部使用 <code>textContent</code> 渲染，新任务开始立即清空上一轮数据。</td></tr>
             <tr><td><a href="code/chapter-04/scripts/eval-agent.ts.txt">scripts/eval-agent.ts（新增）</a></td><td>离线确定性 Eval Runner，覆盖 9 个场景、受控退化对照、延迟归因与部分 usage 边界实验及脱敏扫描；生成并校验 <a href="code/chapter-04/04-eval-report.json">04-eval-report.json</a>。</td></tr>
-            <tr><td><a href="code/chapter-04/tests/trace.test.ts.txt">tests/trace.test.ts（新增）</a>、<a href="code/chapter-04/tests/agent.test.ts.txt">agent.test.ts</a>、<a href="code/chapter-04/tests/desktop.mjs.txt">desktop.mjs</a></td><td>新增 7 项单元测试与 Electron 观测面板/脱敏/无 usage/拒绝状态检查，捕获第四章合成截图。</td></tr>
+            <tr><td><a href="code/chapter-04/tests/trace.test.ts.txt">tests/trace.test.ts（新增）</a>、<a href="code/chapter-04/tests/agent.test.ts.txt">agent.test.ts</a>、<a href="code/chapter-04/tests/desktop.mjs.txt">desktop.mjs</a></td><td>新增 8 项单元测试与 Electron 观测面板/脱敏/无 usage/拒绝状态检查，捕获第四章合成截图。</td></tr>
             <tr><td><a href="code/chapter-04/scripts/snapshot-chapter-03.mjs.txt">snapshot-chapter-03.mjs</a>、<a href="code/chapter-04/scripts/snapshot-chapter-04.mjs.txt">snapshot-chapter-04.mjs（新增）</a></td><td>将第三章脚本改造为只读校验 <code>a7381b8</code> 冻结哈希；新增第四章 27 份快照与截图校验脚本。</td></tr>
           </tbody></table></div>
         </section>
@@ -246,7 +246,7 @@ if (output.kind === 'search' || output.kind === 'excerpt') {
             <li><strong>第一章（<code>472736a</code>）</strong>：<code>docs/code/src/*.txt</code> 与 <code>01-iteration-trace.json</code> 字节不变，由 <code>node source/scripts/replay-chapter.ts</code> 在内存编译核对。</li>
             <li><strong>第二章（<code>511b72d</code>）</strong>：<code>docs/code/chapter-02/**</code>（20 份快照）与 <code>02-file-search.png</code> 由 <code>node source/scripts/snapshot-chapter-02.mjs --check</code> 只读核对哈希。</li>
             <li><strong>第三章（<code>a7381b8</code>）</strong>：<code>docs/code/chapter-03/**</code>（23 份快照）与 <code>03-file-excerpt.png</code> 在修改任何第四章源码前已先冻结，由 <code>node source/scripts/snapshot-chapter-03.mjs --check</code> 只读核对哈希，绝不再被 <code>source/</code> 覆盖。</li>
-            <li><strong>第四章（当前）</strong>：27 份代码快照、<code>04-eval-report.json</code> 与 <code>04-trace-eval.png</code> 独立保存在 <code>docs/code/chapter-04/</code> 和 <code>docs/assets/04-trace-eval.png</code>。</li>
+            <li><strong>第四章（<code>a6727d1</code>）</strong>：27 份代码快照、<code>04-eval-report.json</code> 与 <code>04-trace-eval.png</code> 独立保存在 <code>docs/code/chapter-04/</code> 和 <code>docs/assets/04-trace-eval.png</code>，现已冻结在基线 <code>a6727d1</code>，由 <code>node source/scripts/snapshot-chapter-04.mjs --check</code> 只读核对哈希。</li>
           </ul>
           <p>本轮在本地实际验证：<strong>37 项 Node 单元测试</strong>（原 29 项 + 本章 8 项，含亚毫秒单调时间轴不重叠与脱敏测试）、<strong>20 项 Electron 桌面检查</strong>、<strong>9/9 确定性离线 Eval 场景 + 2 项对照实验 + 0 脱敏泄露</strong>、<strong>四章历史快照/回放校验</strong>以及<strong>5 个静态页面</strong>（首页 + 四章）三宽度布局与代码摘录校验全部通过。</p>
         </section>
@@ -279,7 +279,7 @@ npm --prefix source start</code></pre>
             <li><a href="https://nodejs.org/api/perf_hooks.html#performancenow">Node.js performance.now()</a>：单调高精度时钟说明。</li>
             <li><a href="code/chapter-04/04-eval-report.json">本章离线 Eval 完整 JSON 报告</a>：查看 9 个场景与两项对照实验的完整字段。</li>
           </ul>
-          <p><a href="03-file-excerpt.html">回到第三章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+          <p>本章源码快照、Eval 报告与截图已冻结在基线 <code>a6727d1</code>，由 <code>node source/scripts/snapshot-chapter-04.mjs --check</code> 只读核对。<a href="03-file-excerpt.html">回到第三章</a> · <a href="05-context-memory.html">继续阅读第五章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>

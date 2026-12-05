@@ -2,7 +2,7 @@
 
 跟着编程 Agent，从查询一次内存开始，做出自己的桌面助手，再沿着实际代码理解工具调用与 Agent 优化。
 
-可以先跟着做出功能，也可以停下来深挖原理。当前支持 CPU/内存只读采集、一次授权目录内的文件名查找、本任务搜索命中路径的受控 UTF-8 正文摘录，以及白名单脱敏 Trace、不重叠分阶段耗时/Token 归因和离线确定性 Eval。本地查找默认不调用模型；AI 文件任务分别确认首次发送、文件名回传与正文摘录回传。后续再讨论日常使用与体验打磨；每章交代自己的起点，可以单独阅读。
+可以先跟着做出功能，也可以停下来深挖原理。当前支持 CPU/内存只读采集、一次授权目录内的文件名查找、本任务搜索命中路径的受控 UTF-8 正文摘录、白名单脱敏 Trace 与离线确定性 Eval，以及主进程内存多轮上下文管理（工具配对原子裁剪、跨轮文件任务隐私隔离、历史状态时间戳标注与附带历史发送前原生确认）。本地查找默认不调用模型；AI 文件任务分别确认首次发送、文件名回传与正文摘录回传。接下来计划探索协议适配与流式响应；每章交代自己的起点，可以单独阅读。
 
 ## 阅读入口
 
@@ -11,9 +11,10 @@
 - [第二章：找文件，先把权限说清楚](docs/02-file-search.html)
 - [第三章：读一小段正文，学会多步与自纠](docs/03-file-excerpt.html)
 - [第四章：让每次调用可观测、可回归评测](docs/04-trace-eval.html)
+- [第五章：多轮上下文与记忆管理](docs/05-context-memory.html)
 - [源码说明](source/README.md)
 
-四章包含分步需求、代码讲解和实际测试截图。第一章（`472736a`）、第二章（`511b72d`）与第三章（`a7381b8`）快照均保持独立冻结基线，当前源码已进入第四章。已验证真实 CPU/内存采集、合成文件查找与受控正文摘录、可恢复错误自纠、脱敏 Trace 与 9 场景确定性离线 Eval、模拟模型调用与桌面授权流程；没有调用外部真实模型或付费 API，也没有正式安装包。
+五章包含分步需求、代码讲解和实际测试截图。第一章（`472736a`）、第二章（`511b72d`）、第三章（`a7381b8`）与第四章（`a6727d1`）快照均保持独立冻结基线，当前源码已进入第五章。已验证 46 项 Node 单元测试、24 项 Electron 桌面检查、12 场景确定性离线 Eval（含 3 项对照实验与 0 脱敏泄露）、真实 CPU/内存采集、合成文件查找与受控正文摘录、可恢复错误自纠、多轮上下文原子裁剪与跨轮隐私隔离；没有调用外部真实模型或付费 API，也没有正式安装包。
 
 ## 本地运行
 
@@ -30,6 +31,7 @@ node source/scripts/replay-chapter.ts
 node source/scripts/snapshot-chapter-02.mjs --check
 node source/scripts/snapshot-chapter-03.mjs --check
 node source/scripts/snapshot-chapter-04.mjs --check
+node source/scripts/snapshot-chapter-05.mjs --check
 node source/tests/site.mjs
 npm --prefix source start
 ```
@@ -47,6 +49,7 @@ ai-computer-assistant/
         02-file-search.html
         03-file-excerpt.html
         04-trace-eval.html
+        05-context-memory.html
         assets/
         code/
     source/

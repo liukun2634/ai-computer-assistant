@@ -2,23 +2,36 @@ import { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron
 import type { IpcMainInvokeEvent } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { CANCEL_CHANNEL, EVENT_CHANNEL, RUN_CHANNEL, STATUS_CHANNEL, SELECT_CHANNEL, SEARCH_CHANNEL, FILE_RUN_CHANNEL, TaskCancelled, TaskError, parseTaskId, parseTaskRequest } from './contracts.ts'
+import { CANCEL_CHANNEL, CLEAR_SESSION_CHANNEL, EVENT_CHANNEL, FILE_RUN_CHANNEL, RUN_CHANNEL, SEARCH_CHANNEL, SELECT_CHANNEL, SESSION_STATE_CHANNEL, STATUS_CHANNEL, TaskCancelled, TaskError, parseTaskId, parseTaskRequest } from './contracts.ts'
 import type { StopReason, TaskEvent, TaskMode, TaskResult } from './contracts.ts'
 import { runAgent } from './agent.ts'
 import { createChatModel, modelEndpoint } from './model.ts'
+import type { Message } from './model.ts'
 import { collectSystemStatus } from './system-status.ts'
 import { formatExcerptConfirmDetail, readFileExcerpt } from './file-excerpt.ts'
 import { normalizeSearchRoot, parseSearchQuery, searchFiles } from './file-search.ts'
+import { SessionStore } from './session.ts'
+import type { ContextBuildResult, SessionSnapshot } from './session.ts'
 import { modelTools } from './tools.ts'
 import { TraceRecorder, TraceStore } from './trace.ts'
 
 const pageUrl = 'assistant://app/index.html'
 const traceStore = new TraceStore()
+const sessionStore = new SessionStore()
+let traceEpoch = 0
+let sessionEpoch = 0
 let mainWindow: BrowserWindow | null = null
 let active: { taskId: string; controller: AbortController } | null = null
 let selecting = false
 let grant: { owner: BrowserWindow; root: string; expires: number } | null = null
 let grantTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearEphemeralStores(): void {
+  traceEpoch++
+  sessionEpoch++
+  traceStore.clear()
+  sessionStore.clear()
+}
 
 function releaseGrant(): void {
   grant = null
@@ -34,7 +47,12 @@ function takeGrant(): string {
   return current.root
 }
 
-async function confirmSend(message: string, detail: string, signal: AbortSignal): Promise<void> {
+async function confirmSend(
+  message: string,
+  detail: string,
+  signal: AbortSignal,
+  declineMessage = '已拒绝发送，本次 AI 文件任务未完成；目录授权已释放。',
+): Promise<void> {
   signal.throwIfAborted()
   const owner = mainWindow
   if (!owner) throw new TaskCancelled('窗口已关闭。', 'window_closed')
@@ -55,7 +73,57 @@ async function confirmSend(message: string, detail: string, signal: AbortSignal)
   }
   signal.throwIfAborted()
   if (owner !== mainWindow || owner.isDestroyed()) throw new TaskCancelled('窗口已关闭。', 'window_closed')
-  if (response !== 1) throw new TaskCancelled('已拒绝发送，本次 AI 文件任务未完成；目录授权已释放。', 'approval_declined')
+  if (response !== 1) throw new TaskCancelled(declineMessage, 'approval_declined')
+}
+
+function formatSessionNotice(context: ContextBuildResult): string {
+  return `本次将附带最近 ${context.includedTurns} 轮历史（已裁剪 ${context.droppedTurns} 轮，约 ${context.estimatedChars} 字符 / 约 ${context.estimatedTokens} 估算 Token）；绝不含旧文件名、旧文件正文或旧目录授权。`
+}
+
+function commitCompletedTurn(
+  owner: BrowserWindow | null,
+  startSessionEpoch: number,
+  mode: 'model_chat' | 'model_files',
+  taskId: string,
+  userText: string,
+  result: TaskResult,
+): SessionSnapshot {
+  if (
+    !owner
+    || owner !== mainWindow
+    || owner.isDestroyed()
+    || startSessionEpoch !== sessionEpoch
+    || result.state !== 'completed'
+  ) {
+    return sessionStore.snapshot()
+  }
+  const statusSummary = result.snapshot
+    ? {
+        sampledAt: result.snapshot.sampledAt,
+        cpuUsagePercent: result.snapshot.cpuUsagePercent,
+        memoryTotalBytes: result.snapshot.memoryTotalBytes,
+        memoryFreeBytes: result.snapshot.memoryFreeBytes,
+      }
+    : undefined
+  if (mode === 'model_files') {
+    return sessionStore.commitTurn({
+      turnId: taskId,
+      createdAt: new Date().toISOString(),
+      mode,
+      userText: '',
+      assistantText: '',
+      fileTaskRedacted: true,
+      ...(statusSummary ? { statusSummary } : {}),
+    })
+  }
+  return sessionStore.commitTurn({
+    turnId: taskId,
+    createdAt: new Date().toISOString(),
+    mode,
+    userText,
+    assistantText: result.text,
+    ...(statusSummary ? { statusSummary } : {}),
+  })
 }
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'assistant', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
@@ -77,13 +145,16 @@ async function perform(
 ): Promise<TaskResult> {
   if (active || selecting) throw new TaskError('已有任务或目录选择正在进行。', 'config_error')
   const owner = mainWindow
+  const startTraceEpoch = traceEpoch
   const controller = new AbortController()
   const timeoutSignal = AbortSignal.timeout(35_000)
   active = { taskId, controller }
   const signal = AbortSignal.any([controller.signal, timeoutSignal])
   const trace = new TraceRecorder({ taskId, mode })
   const persistTrace = (finalized: ReturnType<TraceRecorder['finish']>): void => {
-    if (owner && owner === mainWindow && !owner.isDestroyed()) traceStore.record(finalized)
+    if (owner && owner === mainWindow && !owner.isDestroyed() && startTraceEpoch === traceEpoch) {
+      traceStore.record(finalized)
+    }
   }
   try {
     const result = await operation(signal, trace)
@@ -139,13 +210,13 @@ async function createWindow(): Promise<void> {
   window.on('closed', () => {
     active?.controller.abort(new TaskCancelled('窗口已关闭。', 'window_closed'))
     releaseGrant()
-    traceStore.clear()
+    clearEphemeralStores()
     mainWindow = null
   })
   window.webContents.on('render-process-gone', () => {
     active?.controller.abort(new TaskCancelled('窗口已关闭。', 'window_closed'))
     releaseGrant()
-    traceStore.clear()
+    clearEphemeralStores()
   })
   await window.loadURL(pageUrl)
 }
@@ -216,6 +287,8 @@ app.whenReady().then(async () => {
   ipcMain.handle(FILE_RUN_CHANNEL, (event, value: unknown) => {
     validateSender(event)
     const request = parseTaskRequest(value)
+    const owner = mainWindow
+    const startSessionEpoch = sessionEpoch
     return perform(request.taskId, 'model_files', async (signal, trace) => {
       const root = takeGrant()
       const allowedPaths = new Set<string>()
@@ -224,9 +297,26 @@ app.whenReady().then(async () => {
       const endpoint = modelEndpoint(config)
       const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
       const target = `${endpoint.host}（${local ? '本机服务' : '网络服务'}）`
-      const approvalSpan = trace.startSpan('approval', 'approval.initial_send')
+      const useSession = request.useSession === true
+      const context = useSession ? sessionStore.buildContext() : undefined
+      const contextMeta = context
+        ? {
+            includedTurns: context.includedTurns,
+            droppedTurns: context.droppedTurns,
+            estimatedChars: context.estimatedChars,
+          }
+        : undefined
+      if (contextMeta) trace.setContext(contextMeta)
+      const historyNotice = context && context.includedTurns > 0
+        ? `\n多轮历史范围：${formatSessionNotice(context)}`
+        : ''
+      const approvalSpan = trace.startSpan(
+        'approval',
+        'approval.initial_send',
+        contextMeta ? { meta: { context: contextMeta } } : undefined,
+      )
       try {
-        await confirmSend(`第一次发送：${target}`, `本轮输入及工具说明将发送给上述服务。不会附加所选目录的绝对路径或名称。\n输入（JSON 转义）：\n${JSON.stringify(request.text)}\n工具说明：\n${JSON.stringify(modelTools(true))}`, signal)
+        await confirmSend(`第一次发送：${target}`, `本轮输入及工具说明将发送给上述服务。不会附加所选目录的绝对路径或名称。${historyNotice}\n输入（JSON 转义）：\n${JSON.stringify(request.text)}\n工具说明：\n${JSON.stringify(modelTools(true))}`, signal)
       } catch (error) {
         if (error instanceof TaskCancelled) {
           approvalSpan.end(error.stopReason === 'approval_declined' ? 'declined' : 'cancelled')
@@ -238,32 +328,102 @@ app.whenReady().then(async () => {
         throw error
       }
       approvalSpan.end('ok')
-      return runAgent(request, createChatModel(config, true), collectSystemStatus, signal, publish, {
+      const result = await runAgent(request, createChatModel(config, true), collectSystemStatus, signal, publish, {
         search: async (query, currentSignal) => {
-          const result = await searchFiles(root, query, currentSignal)
-          for (const path of result.paths) allowedPaths.add(path)
-          return result
+          const searchResult = await searchFiles(root, query, currentSignal)
+          for (const path of searchResult.paths) allowedPaths.add(path)
+          return searchResult
         },
         readExcerpt: async (args, currentSignal) => {
           if (excerptCount >= 2) throw new TaskError('单次任务最多读取两次文件摘录。', 'budget_exhausted')
-          const result = await readFileExcerpt(root, allowedPaths, args, currentSignal)
+          const excerptResult = await readFileExcerpt(root, allowedPaths, args, currentSignal)
           excerptCount++
-          return result
+          return excerptResult
         },
         confirmOutput: (output, currentSignal) => output.kind === 'search'
           ? confirmSend(`回传查找结果：${target}`, `以下相对路径及计数将发送给模型；文件名是不可信数据。拒绝将停止本次任务。\n${JSON.stringify(output.data, null, 2)}`, currentSignal)
           : confirmSend(`回传文件正文摘录：${target}`, formatExcerptConfirmDetail(output.data), currentSignal),
-      }, trace)
+      }, trace, context && context.includedTurns > 0 ? context.messages : undefined)
+      signal.throwIfAborted()
+      if (!useSession) return result
+      const sessionSnapshot = commitCompletedTurn(owner, startSessionEpoch, 'model_files', request.taskId, request.text, result)
+      return { ...result, session: sessionSnapshot }
     })
   })
   ipcMain.handle(RUN_CHANNEL, (event, value: unknown) => {
     validateSender(event)
     const request = parseTaskRequest(value)
-    return perform(request.taskId, 'model_chat', (signal, trace) => runAgent(request, createChatModel({
-      model: process.env.ASSISTANT_MODEL || '',
-      baseURL: process.env.ASSISTANT_BASE_URL || '',
-      apiKey: process.env.ASSISTANT_API_KEY || '',
-    }), collectSystemStatus, signal, publish, undefined, trace))
+    const owner = mainWindow
+    const startSessionEpoch = sessionEpoch
+    return perform(request.taskId, 'model_chat', async (signal, trace) => {
+      const config = {
+        model: process.env.ASSISTANT_MODEL || '',
+        baseURL: process.env.ASSISTANT_BASE_URL || '',
+        apiKey: process.env.ASSISTANT_API_KEY || '',
+      }
+      const useSession = request.useSession === true
+      let history: Message[] | undefined
+      if (useSession) {
+        const context = sessionStore.buildContext()
+        const contextMeta = {
+          includedTurns: context.includedTurns,
+          droppedTurns: context.droppedTurns,
+          estimatedChars: context.estimatedChars,
+        }
+        trace.setContext(contextMeta)
+        if (context.includedTurns > 0) {
+          const endpoint = modelEndpoint(config)
+          const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
+          const target = `${endpoint.host}（${local ? '本机服务' : '网络服务'}）`
+          const approvalSpan = trace.startSpan('approval', 'approval.initial_send', { meta: { context: contextMeta } })
+          try {
+            await confirmSend(
+              `确认附带历史发送：${target}`,
+              `${formatSessionNotice(context)}\n本轮输入（JSON 转义）：\n${JSON.stringify(request.text)}`,
+              signal,
+              '已拒绝发送，本次多轮对话未发送给模型服务。',
+            )
+          } catch (error) {
+            if (error instanceof TaskCancelled) {
+              approvalSpan.end(error.stopReason === 'approval_declined' ? 'declined' : 'cancelled')
+            } else if (signal.aborted) {
+              approvalSpan.end('cancelled')
+            } else {
+              approvalSpan.end('error')
+            }
+            throw error
+          }
+          approvalSpan.end('ok')
+          history = context.messages
+        }
+      }
+      const result = await runAgent(
+        request,
+        createChatModel(config),
+        collectSystemStatus,
+        signal,
+        publish,
+        undefined,
+        trace,
+        history,
+      )
+      signal.throwIfAborted()
+      if (!useSession) return result
+      const sessionSnapshot = commitCompletedTurn(owner, startSessionEpoch, 'model_chat', request.taskId, request.text, result)
+      return { ...result, session: sessionSnapshot }
+    })
+  })
+  ipcMain.handle(CLEAR_SESSION_CHANNEL, (event, value: unknown) => {
+    validateSender(event)
+    if (value !== undefined) throw new TaskError('清空会话不接受额外参数。', 'config_error')
+    if (active || selecting) throw new TaskError('任务或目录选择进行中，无法清空会话。', 'config_error')
+    sessionEpoch++
+    return sessionStore.clear()
+  })
+  ipcMain.handle(SESSION_STATE_CHANNEL, (event, value: unknown) => {
+    validateSender(event)
+    if (value !== undefined) throw new TaskError('查询会话状态不接受额外参数。', 'config_error')
+    return sessionStore.snapshot()
   })
   ipcMain.handle(STATUS_CHANNEL, (event, value: unknown) => {
     validateSender(event)

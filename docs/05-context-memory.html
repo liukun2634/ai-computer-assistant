@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="给 AI 电脑助手建立主进程内存 SessionStore、工具调用配对校验与原子组裁剪、跨轮文件隐私隔离、历史状态时间戳标注、发送前原生确认与 12 场景确定性离线 Eval。">
+  <title>第五章：多轮上下文与记忆管理 · 从零开发 AI 电脑助手</title>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到正文</a>
+  <header class="site-header">
+    <a class="site-brand" href="index.html"><img class="brand-icon" src="assets/icons/monitor.svg" width="26" height="26" alt=""><span>从零开发 AI 电脑助手</span></a>
+    <a class="repo-link" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上为项目 Star（新标签页）"><img class="icon" src="assets/icons/star.svg" width="18" height="18" alt=""><span>Star on GitHub</span></a>
+  </header>
+  <div class="docs-layout article-layout">
+    <details class="sidebar" open data-responsive-nav>
+      <summary>文章目录 <img class="icon" src="assets/icons/chevron-down.svg" width="18" height="18" alt=""></summary>
+      <nav class="sidebar-content" aria-label="文章目录">
+        <p class="nav-heading">文档</p><a href="index.html">综述</a>
+        <p class="nav-heading">动手开发</p>
+        <a href="01-computer-status.html"><span class="nav-number">01</span><span class="nav-text">先让助手查一次内存<small class="nav-concept">Tool Calling · Agent 循环与 Harness</small></span></a>
+        <a href="02-file-search.html"><span class="nav-number">02</span><span class="nav-text">找文件，先把权限说清楚<small class="nav-concept">Tool Catalog · 权限边界与 HITL 审批</small></span></a>
+        <a href="03-file-excerpt.html"><span class="nav-number">03</span><span class="nav-text">读一小段正文，学会多步与自纠<small class="nav-concept">多步工具链 · 错误分层与提示注入边界</small></span></a>
+        <a href="04-trace-eval.html"><span class="nav-number">04</span><span class="nav-text">让每次调用可观测、可回归评测<small class="nav-concept">脱敏 Trace · Token 归因与离线 Eval</small></span></a>
+        <a href="05-context-memory.html" aria-current="page"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
+        <p class="nav-heading">接下来探索</p>
+        <span class="nav-planned">协议适配与流式响应 <small>待更新</small></span>
+        <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
+      </nav>
+    </details>
+    <details class="page-toc" open data-responsive-toc>
+      <summary>本页内容</summary>
+      <nav aria-label="本页标题目录">
+        <a href="#why">一、为什么屏幕有记录，模型却失忆</a>
+        <a href="#design-boundaries">二、设计边界：进程内 SessionStore</a>
+        <a href="#structure">三、代码结构与本轮改动</a>
+        <a href="#tool-pairing">四、工具配对与原子裁剪</a>
+        <a href="#privacy-freshness">五、跨轮隐私与时效隔离</a>
+        <a href="#transparency">六、发送透明化与原生确认</a>
+        <a href="#eval-and-freeze">七、对比实验、12 场景 Eval 与冻结</a>
+        <a href="#run">八、运行命令与最终界面</a>
+      </nav>
+    </details>
+    <main class="docs-main article-main" id="main-content">
+      <nav class="breadcrumbs" aria-label="面包屑"><a href="index.html">文档</a><span aria-hidden="true">/</span><span>第五章</span></nav>
+      <article>
+        <p class="eyebrow">从零开发 AI 电脑助手 · 05</p>
+        <h1>第五章：多轮上下文与记忆管理</h1>
+        <div class="intro">
+          <p>前四章搭起了一个只读、受控、可观测的桌面助手：能查真实 CPU 与内存、能在单次授权目录内按文件名查找并摘录有限正文，也能在右侧面板看清每一轮的耗时归因、Token 用量与结束原因。可真把它留在桌面上连续问两句——先问“看看当前电脑状态”，紧接着追问“刚才记录的总内存是多少？”——你会立刻撞上一堵墙：<strong>聊天窗口里明明挂着上一轮问答，模型却像完全没见过一样。</strong></p>
+          <p>原因并不神秘：前几章为了守住任务隔离，每一次调用 <code>runAgent</code> 都从干净的 <code>['system', 'user']</code> 重新开始。可如果为了“连贯”而简单把所有历史消息一股脑塞进数组、超长了再随手 <code>slice(-N)</code>，很快就会捅出三个更麻烦的工程坑：<strong>协议层把 <code>assistant(tool_calls)</code> 和 <code>tool</code> 切散导致接口报错、安全层把上一次一次性授权的文件名与正文顺带泄给后续普通对话、语义层把十分钟前的旧内存指标当成当下实时状态。</strong></p>
+          <p>这一章围绕这三件事展开：在主进程建立仅驻留内存的有界 <code>SessionStore</code>；实现工具配对校验与协议级原子组裁剪（<code>validateToolPairing</code> / <code>pruneProtocolMessages</code>）；用 <code>fileTaskRedacted</code> 与带时间戳的 <code>[历史采样 @ ...]</code> 守住跨轮隐私与时效边界；在真正附带历史外发前用原生弹窗把范围讲清楚，并把上下文计数脱敏写进 <code>TaskTrace</code> 与 12 场景离线 Eval。</p>
+          <p>本章起点为第四章冻结基线（<code>a6727d1</code>）：前三章的工具权限与第四章的脱敏观测约束全部保持不变；前四章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>）的历史代码快照、报告与截图均独立只读校验，不被覆盖。</p>
+          <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 46 项单元测试、24 项 Electron 桌面检查与 12 场景离线 Eval 均基于可控时钟、临时合成目录与本机模拟模型，不包含外部真实模型或付费 API 实测。</p>
+        </div>
+
+        <section id="why">
+          <h2>一、为什么屏幕上看得见聊天记录，模型却“失忆”了</h2>
+          <p>初写桌面 AI 应用时，很容易把“窗口里滚动展示的消息”和“发给大模型的上下文”混成同一件事。实际上，它们分属两条完全不同的数据链：</p>
+          <ul>
+            <li><strong>UI 展示列表</strong>：活在渲染进程（<code>renderer.ts</code> 的 <code>#messages</code> DOM）里，只负责让人看清自己问过什么、哪次成功、哪次被拒绝。</li>
+            <li><strong>模型请求上下文</strong>：是主进程每次调用 Chat Completions 接口时显式组装的 <code>messages[]</code> 数组。大语言模型本身是无状态的——上轮发过的东西如果不重新放进这一轮请求，模型就完全看不见。</li>
+          </ul>
+          <blockquote><p><strong>我：</strong>既然界面上 <code>#messages</code> 已经渲染出前几轮聊天记录了，直接让前端把历史数组一起传给主进程，不就能多轮对话了吗？</p><p><strong>AI：</strong>千万别让渲染进程提交 <code>messages[]</code>。第一，渲染进程是不可信展示层，如果主进程接收任意历史数组，恶意脚本就能伪造 <code>assistant</code> 或 <code>tool</code> 消息绕过工具边界；第二，屏幕上的错误提示、被拒绝的半截轮次、甚至上次一次性授权读过的文件正文都在界面里，全塞回模型既污染上下文又会悄悄把旧文件正文泄给后续对话。</p><p><strong>我：</strong>那多轮历史只能由主进程自己管。而且如果以后消息越来越长，直接拿数组末尾 <code>slice(-6)</code> 截断可以吗？</p><p><strong>AI：</strong>纯文本对话勉强行，但带工具调用（Tool Calling）时 <code>slice(-N)</code> 会把 <code>assistant(tool_calls)</code> 和紧跟其后的 <code>tool</code> 拆散。留下孤立的 <code>tool</code> 消息，兼容接口会直接返回参数错误。必须按“完整轮次 / 配对工具组”做原子裁剪。</p></blockquote>
+          <p>把这轮要解决的问题收拢成一份边界清晰的需求，交给实现阶段落地：</p>
+          <div class="prompt"><p class="prompt-label">交给实现 Agent 的第五章需求</p><pre><code>在第四章冻结基线（a6727d1）上实现可控的多轮上下文与记忆管理，不新增 npm 依赖：
+1. 新增 src/session.ts：实现工具配对校验 validateToolPairing、反例 naiveSliceProtocolMessages、协议级原子裁剪 pruneProtocolMessages，以及主进程有界内存 SessionStore（默认最多存 12 轮、单次最多带入 6 轮且不超过 8,000 字符，本地字符预算估算明确不冒充精确 tokenizer）。
+2. 信任归属：parseTaskRequest 只新增可选布尔值 useSession，严格拒绝 renderer 传入 messages / history 等任意字段；新增清空会话与查询会话状态受限 IPC，继续校验发送窗口与主 frame。
+3. 跨轮隐私与时效隔离：model_files 轮次写入 SessionStore 时强制脱敏为占位文本（fileTaskRedacted），绝不保留旧文件名、旧正文或旧目录授权；历史系统状态必须附带 [历史采样 @ sampledAt，可能已过期；询问当前状态必须重新调用 get_system_status] 标注。
+4. 发送透明化：普通多轮附带历史前弹原生确认框展示目标主机、附带/裁剪轮次与估算字符，拒绝则 0 模型请求并记 approval_declined；AI 文件任务将历史范围合并进已有首次确认框。只在任务 state === 'completed' 时提交轮次；关闭窗口或渲染进程异常立即清空会话。
+5. 观测与评测：TraceRecorder 仅记录白名单整数字段 TraceContextMeta（includedTurns / droppedTurns / estimatedChars）；eval-agent.ts 扩充到 12 个确定性场景并新增朴素切片 vs 原子裁剪对比实验。</code></pre></div>
+        </section>
+
+        <section id="design-boundaries">
+          <h2>二、设计边界：进程内 <code>SessionStore</code>、信任归属与不落盘取舍</h2>
+          <p>多轮对话一旦涉及权限与隐私，首要决定的不是“存多少轮”，而是<strong>谁有权写历史、历史活多久、什么轮次配得上写进历史</strong>。</p>
+          <div class="table-scroll"><table><thead><tr><th>层次</th><th>持有者</th><th>允许保存的内容</th><th>绝不承担的职责</th></tr></thead><tbody>
+            <tr><td>UI 展示层</td><td>渲染进程（<code>renderer.ts</code>）</td><td>界面消息气泡、本地查找列表、只读摘录块、脱敏 Trace 与会话计数文案</td><td>不得向主进程提交 <code>messages[]</code> / <code>history[]</code>，不接触绝对路径</td></tr>
+            <tr><td>会话状态层</td><td>主进程内存（<code>SessionStore</code>）</td><td>已完成轮次的脱敏摘要（最多 12 轮）与带时间戳的历史系统指标</td><td>不落盘、不保存目录授权 <code>root</code>、不保存 <code>allowedPaths</code> 或文件正文</td></tr>
+            <tr><td>单次模型请求</td><td>主进程 <code>runAgent</code> 闭包</td><td><code>INSTRUCTIONS</code> + 当次裁剪并校验通过的历史 + 当前用户输入 + 本轮工具消息</td><td>单次任务结束后立即随闭包释放，不把原始中间 <code>tool</code> 载荷泄给无关任务</td></tr>
+          </tbody></table></div>
+          <h3>1. 绝不让 renderer 提交 <code>messages[]</code></h3>
+          <p>渲染进程只负责告诉主进程“这一次要不要附带你在内存里管着的那份会话”，也就是一个布尔开关 <code>useSession?: boolean</code>。在 <code>contracts.ts</code> 中，<code>parseTaskRequest</code> 对请求键名做严格集合比对——多出一个 <code>messages</code>、<code>history</code> 或任何未定义字段，都会在 IPC 入口直接抛 <code>TaskError</code>：</p>
+          <pre><code class="language-typescript" data-source="src/contracts.ts">export function parseTaskRequest(value: unknown): TaskRequest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TaskError('任务请求必须是对象。')
+  }
+  const request = value as Record&lt;string, unknown&gt;
+  const keys = Object.keys(request).sort().join(',')
+  if (keys !== 'taskId,text' &amp;&amp; keys !== 'taskId,text,useSession') {
+    throw new TaskError('任务请求包含不支持的字段。')
+  }
+  const taskId = parseTaskId(request.taskId)
+  if (typeof request.text !== 'string') throw new TaskError('输入必须是文字。')
+  const text = request.text.trim()
+  if (!text || text.length &gt; MAX_INPUT_LENGTH) {
+    throw new TaskError('请输入 1 到 4000 个字符。')
+  }
+  if ('useSession' in request) {
+    if (typeof request.useSession !== 'boolean') {
+      throw new TaskError('多轮会话参数必须是布尔值。')
+    }
+    return { taskId, text, useSession: request.useSession }
+  }
+  return { taskId, text }
+}</code></pre>
+          <p>同样地，新增的两个 IPC 通道 <code>assistant:clear-session</code> 与 <code>assistant:session-state</code> 都会经过 <code>validateSender</code>（核对主窗口身份、主 frame 与精确页面 URL），拒绝额外参数；而且当有任务或目录选择正在进行时，<code>clearSession</code> 会拒绝执行，避免清空动作和进行中的任务发生状态竞态。</p>
+          <h3>2. 关窗即清空，为什么这一版不落盘</h3>
+          <p>持久化会话（写 SQLite 或本地 JSON 文件）看似“下次打开还能接着聊”，但在一个会接触本机环境信息的桌面程序里，落盘立刻引入一整套新问题：磁盘明文残留、崩溃后的脏文件、以及多窗口读写锁。本章刻意选择<strong>纯主进程内存</strong>：当窗口触发 <code>closed</code> 或 <code>render-process-gone</code> 时，主进程同时中止进行中任务、释放目录授权、清空 <code>traceStore</code> 并调用 <code>sessionStore.clear()</code>。换取的是明确、可验证的“关窗无痕”。</p>
+          <h3>3. 半截轮次绝不写入会话</h3>
+          <p>用户点了取消、拒绝发送确认、触发超时，或者模型响应异常导致任务失败，这些都没有构成一个完整的问答闭环。<code>main.ts</code> 的 <code>commitCompletedTurn</code> 只在 <code>owner === mainWindow &amp;&amp; !owner.isDestroyed() &amp;&amp; startSessionEpoch === sessionEpoch &amp;&amp; result.state === 'completed'</code> 时才调用 <code>sessionStore.commitTurn(...)</code>；每次窗口销毁、渲染进程崩溃（<code>render-process-gone</code>）或主动清空会话都会递增单调 <code>sessionEpoch</code>（<code>traceStore</code> 亦配有 <code>traceEpoch</code>），彻底杜绝异步任务延迟收束后反向写回已清空的会话或观测缓存。失败或被拒绝的半截轮次停留在屏幕提示里供用户查看，但绝不会污染后续模型上下文。</p>
+        </section>
+
+        <section id="structure">
+          <h2>三、代码结构与这一轮改了哪些文件</h2>
+          <p>本章依然保持零新增 npm 依赖，不改动构建管线。全部 30 份源码/测试/脚本快照与 12 场景 Eval 报告独立保存在 <code>docs/code/chapter-05/</code>：</p>
+          <div class="table-scroll"><table><thead><tr><th>文件</th><th>本章职责与变更</th></tr></thead><tbody>
+            <tr><td><a href="code/chapter-05/src/session.ts.txt">src/session.ts（新增）</a></td><td>定义 <code>SESSION_LIMITS</code>、<code>validateToolPairing</code>、<code>naiveSliceProtocolMessages</code>、<code>pruneProtocolMessages</code> 与有界内存 <code>SessionStore</code>；负责文件任务跨轮脱敏与历史状态时间戳拼接。</td></tr>
+            <tr><td><a href="code/chapter-05/src/contracts.ts.txt">src/contracts.ts</a></td><td>新增 <code>CLEAR_SESSION_CHANNEL</code> / <code>SESSION_STATE_CHANNEL</code> 与 <code>TraceContextMeta</code>；扩展 <code>TaskRequest.useSession</code>、<code>TaskResult.session</code>、<code>TaskTrace.context</code> 与严格白名单 <code>parseTaskRequest</code>。</td></tr>
+            <tr><td><a href="code/chapter-05/src/preload.ts.txt">src/preload.ts</a></td><td>仅新增 <code>clearSession()</code> 与 <code>getSessionState()</code> 两个受限桥接方法，不暴露底层 IPC 或会话写入能力。</td></tr>
+            <tr><td><a href="code/chapter-05/src/agent.ts.txt">src/agent.ts</a></td><td>扩展 <code>INSTRUCTIONS</code> 明确历史采样过期规则与文件任务脱敏边界；<code>runAgent</code> 接收可选 <code>history?: readonly Message[]</code>（向后兼容旧签名），发送前强制执行 <code>validateToolPairing</code>，非法则 0 请求中止。</td></tr>
+            <tr><td><a href="code/chapter-05/src/main.ts.txt">src/main.ts</a></td><td>持有唯一主进程 <code>SessionStore</code>；在 <code>RUN_CHANNEL</code> 与 <code>FILE_RUN_CHANNEL</code> 构造上下文并做发送前原生确认；仅提交 <code>completed</code> 轮次；窗口销毁或崩溃立即清空会话；注册 <code>clearSession</code> / <code>getSessionState</code> 处理器。</td></tr>
+            <tr><td><a href="code/chapter-05/src/trace.ts.txt">src/trace.ts</a></td><td>新增白名单整数校验 <code>sanitizeContextMeta</code>，在 <code>TraceRecorder</code> 与 <code>TraceSpanMeta</code> 中安全记录 <code>includedTurns</code>、<code>droppedTurns</code> 与 <code>estimatedChars</code>，剥离一切自由文本。</td></tr>
+            <tr><td><a href="code/chapter-05/src/renderer.ts.txt">src/renderer.ts</a>、<a href="code/chapter-05/src/index.html.txt">index.html</a>、<a href="code/chapter-05/src/style.css.txt">style.css</a></td><td>新增“多轮会话记忆”复选框、“清空会话”按钮与内存会话计数状态条，在右侧观测摘要中补充 <code>上下文 N 轮（裁剪 M，约 K 字符）</code>，全部通过 <code>textContent</code> 更新。</td></tr>
+            <tr><td><a href="code/chapter-05/scripts/eval-agent.ts.txt">scripts/eval-agent.ts</a>、<a href="code/chapter-05/05-eval-report.json">05-eval-report.json</a></td><td>由 9 场景扩展为 12 个确定性离线 Eval 场景（新增多轮追问、跨轮文件隐私隔离与协议原子裁剪），新增“朴素切片 vs 原子裁剪”对比实验并继续执行 5 类脱敏探针扫描。</td></tr>
+            <tr><td><a href="code/chapter-05/tests/session.test.ts.txt">tests/session.test.ts（新增）</a>、<a href="code/chapter-05/tests/agent.test.ts.txt">agent.test.ts</a>、<a href="code/chapter-05/tests/trace.test.ts.txt">trace.test.ts</a></td><td>新增 9 项 Node 单元测试（<code>session.test.ts</code> 8 项 + <code>agent.test.ts</code> 1 项），并更新 <code>trace.test.ts</code> 核对上下文计数脱敏与 12 场景 Eval。</td></tr>
+            <tr><td><a href="code/chapter-05/tests/desktop.mjs.txt">tests/desktop.mjs</a>、<a href="code/chapter-05/tests/site.mjs.txt">tests/site.mjs</a></td><td>新增 4 项 Electron 会话集成检查并扩展关窗清空校验，捕获第五章合成截图；站点检查扩充至 6 个静态页面与 <code>chapter-05</code> 摘录核对。</td></tr>
+            <tr><td><a href="code/chapter-05/scripts/snapshot-chapter-04.mjs.txt">snapshot-chapter-04.mjs</a>、<a href="code/chapter-05/scripts/snapshot-chapter-05.mjs.txt">snapshot-chapter-05.mjs（新增）</a></td><td>第四章脚本已切换为只读核对 <code>a6727d1</code> 冻结哈希；新增第五章 30 份快照、Eval 报告与截图双模式校验脚本。</td></tr>
+          </tbody></table></div>
+          <p>其余核心模块（<a href="code/chapter-05/src/model.ts.txt">src/model.ts</a>、<a href="code/chapter-05/src/tools.ts.txt">src/tools.ts</a>、<a href="code/chapter-05/src/system-status.ts.txt">src/system-status.ts</a>、<a href="code/chapter-05/src/file-search.ts.txt">src/file-search.ts</a>、<a href="code/chapter-05/src/file-excerpt.ts.txt">src/file-excerpt.ts</a>、<a href="code/chapter-05/src/file-metadata.ts.txt">src/file-metadata.ts</a>）保持既有安全契约不变，一并纳入本章快照以便完整对照。</p>
+        </section>
+
+        <section id="tool-pairing">
+          <h2>四、工具配对不变量：为什么朴素 <code>slice(-N)</code> 会把对话切坏</h2>
+          <p>在纯文字聊天里，消息序列只是交替出现的 <code>user</code> 和 <code>assistant</code>，从尾巴上切出最后几条似乎无伤大雅。但在引入 Tool Calling 之后，OpenAI Chat Completions 协议有一条严格的<strong>结构配对不变量</strong>：</p>
+          <ul>
+            <li>每一条带 <code>tool_calls</code> 的 <code>assistant</code> 消息之后，必须紧跟着对应每一个 <code>call.id</code> 的 <code>tool</code> 消息，中间不能插入新的 <code>user</code> 或普通 <code>assistant</code> 消息；</li>
+            <li>每一条 <code>tool</code> 消息都必须有前一条 <code>assistant.tool_calls</code> 中尚未消费的 <code>id</code> 与之匹配，不能孤立出现，也不能对同一个 <code>id</code> 重复回复两次。</li>
+          </ul>
+          <p>假设一串包含两轮工具查询和第三轮新问题的协议消息共有 10 条：<code>[system, user1, asst(call-1), tool(call-1), asst1, user2, asst(call-2), tool(call-2), asst2, user3]</code>。如果有人为了省字符，保留开头的 <code>system</code> 再对剩下消息取最后 3 条（即 <code>naiveSliceProtocolMessages(messages, 3)</code>），切出来的序列会变成：</p>
+          <p><code>[system, tool(call-2), asst2, user3]</code></p>
+          <p>刀口恰好落在了 <code>asst(call-2)</code> 与 <code>tool(call-2)</code> 之间！<code>tool(call-2)</code> 失去了对应的调用声明，变成孤立工具结果（orphan tool message）。把它发往绝大多数兼容服务端，立刻就会换来 <code>400 Bad Request</code>，整条对话直接卡死。</p>
+          <p>为此，<code>src/session.ts</code> 先写了一把专门抓坏序列的尺子——<code>validateToolPairing</code>。它用 <code>pending</code> 追踪当前尚未结清的 <code>tool_call_id</code>、用 <code>seenCallIds</code> 追踪整段序列已出现过的调用标识，顺手把孤立/提前出现的 <code>tool</code>、未匹配的 <code>assistant</code> 调用、同轮与跨轮重复 <code>id</code>（含空白标识）以及中间插话截断等协议违规一次查清：</p>
+          <pre><code class="language-typescript" data-source="src/session.ts">export function validateToolPairing(messages: readonly Message[]): ToolPairingResult {
+  const orphanToolCallIds: string[] = []
+  const unmatchedAssistantCallIds: string[] = []
+  const pending = new Set&lt;string&gt;()
+  const seenCallIds = new Set&lt;string&gt;()
+
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      const id = typeof message.tool_call_id === 'string' &amp;&amp; message.tool_call_id.trim().length &gt; 0
+        ? message.tool_call_id
+        : ''
+      if (id &amp;&amp; pending.has(id)) {
+        pending.delete(id)
+      } else {
+        orphanToolCallIds.push(id || '(missing)')
+      }
+      continue
+    }
+
+    if (pending.size &gt; 0) {
+      for (const id of pending) unmatchedAssistantCallIds.push(id)
+      pending.clear()
+    }
+
+    const calls = assistantToolCalls(message)
+    if (calls.length &gt; 0) {
+      for (const call of calls) {
+        const id = typeof call.id === 'string' &amp;&amp; call.id.trim().length &gt; 0 ? call.id : ''
+        if (!id) {
+          unmatchedAssistantCallIds.push('(missing)')
+        } else if (seenCallIds.has(id)) {
+          unmatchedAssistantCallIds.push(id)
+        } else {
+          seenCallIds.add(id)
+          pending.add(id)
+        }
+      }
+    }
+  }
+
+  if (pending.size &gt; 0) {
+    for (const id of pending) unmatchedAssistantCallIds.push(id)
+    pending.clear()
+  }
+
+  return {
+    valid: orphanToolCallIds.length === 0 &amp;&amp; unmatchedAssistantCallIds.length === 0,
+    orphanToolCallIds,
+    unmatchedAssistantCallIds,
+  }
+}</code></pre>
+          <p>有了校验器，安全裁剪的思路就很明确：<strong>绝不按单条消息切，而是先分组、再整组淘汰。</strong><code>pruneProtocolMessages</code> 的做法分五步：</p>
+          <ol class="request-flow">
+            <li>先对输入执行 <code>validateToolPairing</code>：如果原始序列本身已经损坏，直接抛 <code>config_error</code>，绝不把坏上下文偷偷继续传下去。</li>
+            <li>分离并始终保留开头的 <code>system</code> 指令消息。</li>
+            <li>把其余消息打包成<strong>原子组</strong>：遇到 <code>user</code> 就一直吞并到下一条 <code>user</code> 之前（把整轮内的问答和工具往返锁在一组）；遇到独立的 <code>assistant(tool_calls)</code> 就把紧随其后的所有 <code>tool</code> 锁成一组。</li>
+            <li>当总字符数超出 <code>maxChars</code> 时，从最老的组开始<strong>整组淘汰</strong>，直到落入预算内（即便预算极小，也至少保留最新一组完整结构）。</li>
+            <li>对裁剪结果再跑一次 <code>validateToolPairing</code> 做后置断言，保证输出恒定合法。</li>
+          </ol>
+          <pre><code class="language-typescript" data-source="src/session.ts">  const groups: Message[][] = []
+  let index = 0
+  while (index &lt; rest.length) {
+    const current = rest[index]!
+    if (current.role === 'user') {
+      const group: Message[] = [current]
+      index++
+      while (index &lt; rest.length &amp;&amp; rest[index]!.role !== 'user') {
+        group.push(rest[index]!)
+        index++
+      }
+      groups.push(group)
+      continue
+    }
+    if (assistantToolCalls(current).length &gt; 0) {
+      const group: Message[] = [current]
+      index++
+      while (index &lt; rest.length &amp;&amp; rest[index]!.role === 'tool') {
+        group.push(rest[index]!)
+        index++
+      }
+      groups.push(group)
+      continue
+    }
+    groups.push([current])
+    index++
+  }
+
+  const systemChars = estimateMessagesChars(systemMessages)
+  const groupChars = groups.map(estimateMessagesChars)
+  let totalChars = systemChars + groupChars.reduce((sum, value) =&gt; sum + value, 0)
+  let droppedGroups = 0
+
+  while (groups.length - droppedGroups &gt; 1 &amp;&amp; totalChars &gt; maxChars) {
+    totalChars -= groupChars[droppedGroups]!
+    droppedGroups++
+  }
+
+  const kept = structuredClone([...systemMessages, ...groups.slice(droppedGroups).flat()])
+  const afterPairing = validateToolPairing(kept)
+  if (!afterPairing.valid) {
+    throw new TaskError('原子裁剪结果未通过工具配对校验。', 'config_error')
+  }</code></pre>
+          <p>同时，在真正发起第一轮模型请求之前，<code>src/agent.ts</code> 也在入口处加了一道前置闸门：只要拼接后的 <code>messages</code> 没通过 <code>validateToolPairing</code>，立刻以 <code>config_error</code> 拒绝发送，模型请求次数严格为 0：</p>
+          <pre><code class="language-typescript" data-source="src/agent.ts">  const messages: Message[] = [
+    { role: 'system', content: INSTRUCTIONS },
+    ...(history ? structuredClone([...history]) : []),
+    { role: 'user', content: request.text },
+  ]
+  const pairing = validateToolPairing(messages)
+  if (!pairing.valid) {
+    throw new TaskError('历史上下文存在未配对的工具调用或孤立工具结果，已拒绝发送。', 'config_error')
+  }</code></pre>
+        </section>
+
+        <section id="privacy-freshness">
+          <h2>五、跨轮隐私与时效隔离：旧文件正文不继承，旧状态必须带时间戳</h2>
+          <p>协议合法只是第一步。对一台真实电脑上的只读助手来说，多轮记忆还会带来两个非常具体的业务风险：<strong>旧文件数据跨轮越界泄露</strong>，以及<strong>过期指标被误当成当前实时状态</strong>。</p>
+          <h3>1. 为什么旧文件任务绝不能原文继承</h3>
+          <p>回顾第二、三章建立的权限契约：用户选择目录只授予<strong>单次文件任务</strong>，且每一次把文件名或摘录正文回传给模型，都经过了专门的原生弹窗审批。假设第 1 轮用户勾选“AI 文件任务”读取了某个机密草稿，任务结束后目录授权立即释放；第 2 轮用户取消勾选，发起一次普通对话“总结前几轮干了什么”。如果 <code>SessionStore</code> 把第 1 轮原始提问里的路径、或者助手回答里引用的正文原文保存下来，第 2 轮普通对话就会在没有文件审批的前提下把敏感信息再次发往模型服务——这等于把前两章辛辛苦苦筑起的权限墙从内部挖穿了。</p>
+          <p>因此 <code>SessionStore</code> 在写入和拼装两处同时落锁：凡是 <code>mode === 'model_files'</code> 或标记了 <code>fileTaskRedacted: true</code> 的轮次，一律剥离原始提问与回答，替换成两段固定的安全占位文本；目录路径 <code>root</code> 与任务白名单 <code>allowedPaths</code> 本身只活在 <code>main.ts</code> 的单次任务闭包里，从未进入 <code>SessionStore</code>，因此绝不会在下一轮“复活”。</p>
+          <h3>2. 为什么历史系统状态必须带时间戳</h3>
+          <p>反过来看系统状态查询：第 1 轮查出总内存 16 GiB、空闲 7 GiB 后，第 2 轮如果用户问“刚才记录的总内存是多少？”，模型理应能回答出来；但如果十分钟后用户问“现在还剩多少空闲内存？”，模型却不能拿十分钟前的旧数字敷衍过去。</p>
+          <p><code>SessionStore</code> 把上一轮采集的数值收束为结构化 <code>statusSummary</code>，并在拼装上下文时由 <code>formatStatusNote</code> 附上显式时间戳与过期警告，同时与 <code>agent.ts</code> 中的系统指令呼应——告诉模型“历史采样可能已过期，询问当前状态必须重新调用 <code>get_system_status</code>”。</p>
+          <pre><code class="language-typescript" data-source="src/session.ts">// Conservative local character-budget estimate; not an exact model tokenizer count.
+export const SESSION_LIMITS: Readonly&lt;SessionLimits&gt; = Object.freeze({
+  maxStoredTurns: 12,
+  maxContextTurns: 6,
+  maxHistoryChars: 8_000,
+  approxCharsPerToken: 4,
+})
+
+export const FILE_TASK_REDACTED_USER_NOTE = '[已脱敏的只读文件任务请求]'
+export const FILE_TASK_REDACTED_ASSISTANT_NOTE = '[本轮文件任务的文件名与正文未保留在跨轮历史中]'</code></pre>
+          <pre><code class="language-typescript" data-source="src/session.ts">function formatStatusNote(summary: HistoricalStatusSummary): string {
+  const totalGiB = (summary.memoryTotalBytes / 1024 ** 3).toFixed(2)
+  const freeGiB = (summary.memoryFreeBytes / 1024 ** 3).toFixed(2)
+  return `[历史采样 @ ${summary.sampledAt}，可能已过期；询问当前状态必须重新调用 get_system_status；CPU ${summary.cpuUsagePercent.toFixed(1)}%，总内存 ${totalGiB} GiB，空闲内存 ${freeGiB} GiB]`
+}
+
+function formatTurnMessages(turn: SessionTurn): Message[] {
+  if (turn.fileTaskRedacted || turn.mode === 'model_files') {
+    const assistantParts = [FILE_TASK_REDACTED_ASSISTANT_NOTE]
+    if (turn.statusSummary) assistantParts.push(formatStatusNote(turn.statusSummary))
+    return [
+      { role: 'user', content: FILE_TASK_REDACTED_USER_NOTE },
+      { role: 'assistant', content: assistantParts.join('\n') },
+    ]
+  }
+
+  const assistantParts = [turn.assistantText]
+  if (turn.statusSummary) {
+    assistantParts.push(formatStatusNote(turn.statusSummary))
+  }
+  return [
+    { role: 'user', content: turn.userText },
+    { role: 'assistant', content: assistantParts.join('\n') },
+  ]
+}</code></pre>
+          <h3>3. 双重预算窗口与诚实的本地估算</h3>
+          <p><code>SessionStore</code> 采用两层有界保护：内存中最多保留最近 <code>maxStoredTurns = 12</code> 轮（环形淘汰最旧轮次），拼装上下文时从最新一轮往前倒扫，同时受 <code>maxContextTurns = 6</code> 与 <code>maxHistoryChars = 8_000</code> 约束，装不下就立刻停止，再反转回时间正序输出：</p>
+          <pre><code class="language-typescript" data-source="src/session.ts">  commitTurn(turn: SessionTurn): SessionSnapshot {
+    const redacted = turn.mode === 'model_files' || turn.fileTaskRedacted === true
+    const statusSummary = sanitizeStatusSummary(turn.statusSummary)
+    const sanitized: SessionTurn = Object.freeze({
+      turnId: String(turn.turnId),
+      createdAt: String(turn.createdAt),
+      mode: turn.mode === 'model_files' ? 'model_files' : 'model_chat',
+      userText: redacted ? FILE_TASK_REDACTED_USER_NOTE : String(turn.userText).trim(),
+      assistantText: redacted ? FILE_TASK_REDACTED_ASSISTANT_NOTE : String(turn.assistantText).trim(),
+      ...(statusSummary ? { statusSummary } : {}),
+      ...(redacted ? { fileTaskRedacted: true } : {}),
+    })
+
+    if (this.turns.length &gt;= this.limits.maxStoredTurns) {
+      this.turns.splice(0, this.turns.length - this.limits.maxStoredTurns + 1)
+    }
+    this.turns.push(sanitized)
+    return this.snapshot()
+  }
+
+  buildContext(limits: SessionLimits = this.limits): ContextBuildResult {
+    const activeLimits = limits === this.limits ? this.limits : validateLimits(limits)
+    const selected: { messages: Message[]; chars: number; hasStatus: boolean }[] = []
+    let usedChars = 0
+
+    for (let index = this.turns.length - 1; index &gt;= 0; index--) {
+      if (selected.length &gt;= activeLimits.maxContextTurns) break
+      const turn = this.turns[index]!
+      const pair = formatTurnMessages(turn)
+      const chars = estimateMessagesChars(pair)
+      if (usedChars + chars &gt; activeLimits.maxHistoryChars) break
+      selected.push({ messages: pair, chars, hasStatus: Boolean(turn.statusSummary) })
+      usedChars += chars
+    }
+
+    selected.reverse()
+    const messages = selected.flatMap(entry =&gt; entry.messages)
+    const includedTurns = selected.length
+    const droppedTurns = this.turns.length - includedTurns
+    const hasHistoricalStatus = selected.some(entry =&gt; entry.hasStatus)
+
+    return {
+      messages,
+      includedTurns,
+      droppedTurns,
+      estimatedChars: usedChars,
+      estimatedTokens: estimateTokens(usedChars, activeLimits.approxCharsPerToken),
+      hasHistoricalStatus,
+    }
+  }</code></pre>
+          <p>代码里特意注明：<code>approxCharsPerToken: 4</code> 算出的 <code>estimatedTokens</code> 只是<strong>本地字符预算估算</strong>，不是真实模型的精确分词数。不同模型的分词器对中英文、符号与 JSON 结构的切分倍率差异很大（中文常常接近 1～2 字符一个 Token），因此真正消耗仍以第四章建立的服务端 <code>usage</code> 归因为准，估算值只用于提前控制发送体积与向用户预告范围。</p>
+        </section>
+
+        <section id="transparency">
+          <h2>六、发送透明化与原生确认：附带历史前必须让用户看清范围</h2>
+          <p>多轮记忆最容易让人不安的地方是“静默膨胀”：用户在输入框里只打了 10 个字，后台却悄悄附带了前几轮上千字符一起发给了模型服务。因此，只要某次发送真正附带了历史上下文（<code>context.includedTurns &gt; 0</code>），主进程必须通过原生确认框把发送范围摊开讲明。</p>
+          <p>在 <code>src/main.ts</code> 中，两条路径都用 <code>formatSessionNotice</code> 生成统一说明，同时照顾体验不重复弹窗：</p>
+          <ul>
+            <li><strong>普通多轮对话（<code>RUN_CHANNEL</code>）</strong>：第 1 轮会话里还没有历史（<code>includedTurns === 0</code>），保持原有直接发送流程；从第 2 轮起，只要勾选了“多轮会话记忆”且存在历史轮次，就在模型调用前弹出独立原生确认框（默认焦点与取消项均为“取消”），展示目标主机（含本机/网络服务标识）、附带与裁剪轮数、估算字符与估算 Token、隐私隔离承诺，以及 JSON 转义后的本轮输入。用户点“取消”立即以 <code>approval_declined</code> 终止，<strong>0 次模型请求</strong>，且已有会话轮数丝毫不受影响。</li>
+            <li><strong>AI 文件任务（<code>FILE_RUN_CHANNEL</code>）</strong>：文件任务原本就有“首次发送”原生确认框，因此把 <code>formatSessionNotice(context)</code> 直接合并进 <code>approval.initial_send</code> 的详情中，避免连续弹出两张功能重叠的确认窗；同时保留后续搜索结果与正文摘录的逐次确认不变。</li>
+          </ul>
+          <pre><code class="language-typescript" data-source="src/main.ts">function formatSessionNotice(context: ContextBuildResult): string {
+  return `本次将附带最近 ${context.includedTurns} 轮历史（已裁剪 ${context.droppedTurns} 轮，约 ${context.estimatedChars} 字符 / 约 ${context.estimatedTokens} 估算 Token）；绝不含旧文件名、旧文件正文或旧目录授权。`
+}</code></pre>
+          <pre><code class="language-typescript" data-source="src/main.ts">        if (context.includedTurns &gt; 0) {
+          const endpoint = modelEndpoint(config)
+          const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
+          const target = `${endpoint.host}（${local ? '本机服务' : '网络服务'}）`
+          const approvalSpan = trace.startSpan('approval', 'approval.initial_send', { meta: { context: contextMeta } })
+          try {
+            await confirmSend(
+              `确认附带历史发送：${target}`,
+              `${formatSessionNotice(context)}\n本轮输入（JSON 转义）：\n${JSON.stringify(request.text)}`,
+              signal,
+              '已拒绝发送，本次多轮对话未发送给模型服务。',
+            )
+          } catch (error) {
+            if (error instanceof TaskCancelled) {
+              approvalSpan.end(error.stopReason === 'approval_declined' ? 'declined' : 'cancelled')
+            } else if (signal.aborted) {
+              approvalSpan.end('cancelled')
+            } else {
+              approvalSpan.end('error')
+            }
+            throw error
+          }
+          approvalSpan.end('ok')
+          history = context.messages
+        }</code></pre>
+          <p>在观测层面，第四章建立的<strong>白名单脱敏原则</strong>同样覆盖多轮上下文。<code>src/trace.ts</code> 新增 <code>sanitizeContextMeta</code>，只允许三个非负整数（<code>includedTurns</code>、<code>droppedTurns</code>、<code>estimatedChars</code>）进入 <code>TaskTrace.context</code> 与 <code>approval.initial_send</code> 的元信息；即便调用方误塞入原始历史文本，也会在构造时被直接丢弃：</p>
+          <pre><code class="language-typescript" data-source="src/trace.ts">export function sanitizeContextMeta(raw: TraceContextMeta | undefined): TraceContextMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const includedTurns = nonNegativeInt(raw.includedTurns)
+  const droppedTurns = nonNegativeInt(raw.droppedTurns)
+  const estimatedChars = nonNegativeInt(raw.estimatedChars)
+  if (includedTurns === undefined || droppedTurns === undefined || estimatedChars === undefined) {
+    return undefined
+  }
+  return Object.freeze({ includedTurns, droppedTurns, estimatedChars })
+}</code></pre>
+          <p>最后，输入框旁常驻一行内存会话状态（<code>当前会话：N 轮 · 约 K 字符（仅内存，关窗即清空）</code>）和一个“清空会话”按钮。点击清空后，主进程清空 <code>SessionStore</code>，界面同步重置消息气泡、文件结果、正文摘录与观测面板；下一轮对话重新回到干净的 <code>['system', 'user']</code>，不再附带任何旧历史。</p>
+        </section>
+
+        <section id="eval-and-freeze">
+          <h2>七、对比实验、12 场景离线 Eval 与前四章历史冻结</h2>
+          <p>为了让“原子裁剪不破坏工具配对”和“跨轮文件隐私零泄露”成为每次改代码都能自动复查的硬断言，<code>source/scripts/eval-agent.ts</code> 在第四章 9 个场景基础上扩充到了 <strong>12 个确定性离线场景</strong>，并新增第三项对比实验——直接将朴素尾部切片与原子组裁剪放在同一段 10 消息双轮工具调用序列上做对照。下面是本次实际生成的 <a href="code/chapter-05/05-eval-report.json">05-eval-report.json</a> 摘录：</p>
+          <pre><code class="language-json" data-source="05-eval-report.json">    "contextPruningComparison": {
+      "passed": true,
+      "description": "对比简单尾部切片（naiveSliceProtocolMessages）与原子裁剪（pruneProtocolMessages）：简单切片截断在 assistant(tool_calls) 与 tool 之间导致孤立 tool 消息，原子裁剪按完整组淘汰并始终维持配对合法。",
+      "originalMessageCount": 10,
+      "originalChars": 499,
+      "budgetChars": 259,
+      "naiveSlice": {
+        "keepTailCount": 3,
+        "messageCount": 4,
+        "validToolPairing": false,
+        "orphanToolCallIds": [
+          "exp-prune-2"
+        ],
+        "unmatchedAssistantCallIds": []
+      },
+      "atomicPrune": {
+        "droppedGroups": 1,
+        "messageCount": 6,
+        "estimatedChars": 259,
+        "withinBudget": true,
+        "validToolPairing": true,
+        "orphanToolCallIds": [],
+        "unmatchedAssistantCallIds": []
+      }
+    }</code></pre>
+          <p>对照数据一目了然：面对 10 条消息（499 字符）和 259 字符的预算，<code>naiveSlice</code> 截出 4 条消息却把 <code>exp-prune-2</code> 拆成了孤立 <code>tool</code>（<code>validToolPairing: false</code>）；而 <code>atomicPrune</code> 整组淘汰第 1 轮（<code>droppedGroups: 1</code>），保留 6 条消息恰好落在 259 字符预算内，且 <code>orphanToolCallIds</code> 与 <code>unmatchedAssistantCallIds</code> 均为 0。</p>
+          <p>第五章新增的 3 个离线 Eval 场景（编号 10～12，与原 9 个场景合计 <strong>12/12 全部通过</strong>）分别验证以下关键不变量：</p>
+          <div class="table-scroll"><table><thead><tr><th>新增场景 ID</th><th>验证目标</th><th>预期 / 实际 <code>stopReason</code></th><th>关键观测结果</th></tr></thead><tbody>
+            <tr><td><code>session-followup-continuity</code></td><td>多轮追问带入历史采样上下文</td><td><code>completed</code></td><td>第 2 轮请求包含 <code>[历史采样 @ 2026-01-01T00:00:00.000Z ...]</code> 与 <code>16.00 GiB</code>；配对合法；<code>TaskTrace.context</code> 记录脱敏计数</td></tr>
+            <tr><td><code>session-file-privacy-isolation</code></td><td>文件任务后发起普通对话</td><td><code>completed</code></td><td>第 2 轮历史只含 <code>FILE_TASK_REDACTED_ASSISTANT_NOTE</code>；请求与 Trace 均零泄露路径、正文与探针</td></tr>
+            <tr><td><code>session-atomic-pruning</code></td><td>原子裁剪后送入真实 <code>runAgent</code></td><td><code>completed</code></td><td>确认朴素切片产生孤立 <code>prune-call-2</code>，原子裁剪整组淘汰 1 组且送入模型的消息配对合法</td></tr>
+          </tbody></table></div>
+          <p>保留的另外两项对照实验继续全部通过：受控退化对照稳定捕获 2 项生产控制流回归（<code>excerpt-recoverable-retry</code>、<code>budget-exhausted</code>）与 1 项评测断言自检（<code>search-partial-honest</code>），总通过数对比 <code>12 vs 9</code>；可控时钟延迟归因与“部分轮次缺失 usage”边界依然精确无重叠；5 类合成敏感探针（prompt 文本、文件正文、相对路径、Windows 绝对路径前缀、凭据令牌）对整份 JSON 报告执行扫描，<code>leakedCategories</code> 为空（0 泄露）。</p>
+          <h3>本轮全量验证结果与能力边界</h3>
+          <p>本轮在本地实际验证并全部通过：</p>
+          <ul>
+            <li><strong>46 项 Node 单元测试</strong>：原 37 项 + 本章新增 9 项（<code>session.test.ts</code> 8 项覆盖工具配对各类违规——含孤立/缺失/提前出现/同轮与跨轮重复 <code>tool_call_id</code>/空白 ID、朴素切片反例与协议级原子组裁剪——含独立工具组、多工具原子组与极端小预算幂等、<code>SessionStore</code> 存储/上下文双上限与单轮超预算不跳轮裁剪、文件任务显式与隐式脱敏和历史采样时间戳、<code>parseTaskRequest</code> 拒绝注入历史字段；<code>agent.test.ts</code> 1 项覆盖带历史追问、损坏历史 0 模型请求阻断与上下文 Trace 零泄露）。</li>
+            <li><strong>24 项 Electron 桌面检查</strong>：原 20 项 + 本章新增 4 项（跨窗口会话 IPC 拒绝与活跃状态禁止清空、多轮附带历史确认弹窗拒绝 0 请求 / 同意注入时间戳历史、AI 文件任务带历史首次确认拒绝 0 请求且不污染会话及跨轮普通对话零泄露路径与正文、点击“清空会话”重置内存与界面且后续轮次无需历史确认），同时扩展关窗测试确认窗口销毁后会话自动清零、且延迟完成的异步模型响应不会反向写回 <code>sessionStore</code>。</li>
+            <li><strong>12 项离线确定性 Eval 场景</strong> + 3 项对照实验 + 5 类脱敏探针 0 泄露审计。</li>
+            <li><strong>6 个静态页面</strong>（首页 + 五章）的本地链接、TOC、代码摘录、可见图片与 320 / 390 / 1440 三宽度布局校验。</li>
+          </ul>
+          <p class="reading-note">能力边界说明：本地字符估算（按每 4 字符约 1 Token 向上取整）只用于保守窗口预算，不等价于外部模型的精确 tokenizer 计数；纯内存会话会在关窗后清空，不提供跨重启长期记忆；文件任务跨轮脱敏可阻断旧文件名与正文进入历史，但单轮内经用户同意发送给外部模型的内容与真实大模型在多轮语义上的遵从度，仍需对接真实模型单独评估。</p>
+          <h3>前四章历史证据均保持只读冻结</h3>
+          <ul>
+            <li><strong>第一章（<code>472736a</code>）</strong>：<code>docs/code/src/*.txt</code> 与 <code>01-iteration-trace.json</code> 保持冻结，由 <code>node source/scripts/replay-chapter.ts</code> 在内存编译核对。</li>
+            <li><strong>第二章（<code>511b72d</code>）</strong>：<code>docs/code/chapter-02/**</code>（20 份快照）与 <code>02-file-search.png</code> 由 <code>node source/scripts/snapshot-chapter-02.mjs --check</code> 只读核对哈希。</li>
+            <li><strong>第三章（<code>a7381b8</code>）</strong>：<code>docs/code/chapter-03/**</code>（23 份快照）与 <code>03-file-excerpt.png</code> 由 <code>node source/scripts/snapshot-chapter-03.mjs --check</code> 只读核对哈希。</li>
+            <li><strong>第四章（<code>a6727d1</code>）</strong>：<code>docs/code/chapter-04/**</code>（27 份快照）、<code>04-eval-report.json</code> 与 <code>04-trace-eval.png</code> 在修改任何第五章源码前已先冻结，由 <code>node source/scripts/snapshot-chapter-04.mjs --check</code> 只读核对哈希，绝不再被覆盖。</li>
+            <li><strong>第五章（当前）</strong>：30 份代码快照、<code>05-eval-report.json</code> 与 <code>05-context-memory.png</code> 独立保存在 <code>docs/code/chapter-05/</code> 和 <code>docs/assets/05-context-memory.png</code>，由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 逐字节核对。</li>
+          </ul>
+        </section>
+
+        <section id="run">
+          <h2>八、运行命令与最终界面</h2>
+          <p>在仓库根目录依次执行下列命令，可完整复现本章的类型检查、46 项单元测试、24 项 Electron 桌面检查、12 场景离线 Eval、五章快照与回放校验以及 6 页静态站点校验（需要 Node.js 22.18 或以上）：</p>
+          <pre><code class="language-powershell">npm --prefix source ci
+npm --prefix source run typecheck
+npm --prefix source test
+npm --prefix source run test:desktop
+node source/scripts/eval-agent.ts
+node source/scripts/eval-agent.ts --check
+node source/scripts/replay-chapter.ts
+node source/scripts/snapshot-chapter-02.mjs --check
+node source/scripts/snapshot-chapter-03.mjs --check
+node source/scripts/snapshot-chapter-04.mjs --check
+node source/scripts/snapshot-chapter-05.mjs --check
+node source/tests/site.mjs
+npm --prefix source start</code></pre>
+          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 实际捕获的 Electron 窗口截图，使用本机模拟模型与合成夹具。左侧完整记录了多轮上下文路径：先勾选“多轮会话记忆”查询电脑状态（写入第 1 轮），随后追问“刚才记录的总内存是多少？”——第一次在原生弹窗点“取消”时立即返回“已拒绝发送”（0 次模型请求、不污染会话），第二次同意后带入带时间戳的历史采样上下文完成回答，输入框上方同步显示当前内存会话计数与“清空会话”按钮；右侧观测面板则展示了 <code>上下文 1 轮（裁剪 0，约 158 字符）</code> 与 <code>approval.initial_send → model.turn → task.terminal</code> 三条脱敏跨度：</p>
+          <figure id="final-interface">
+            <a href="assets/05-context-memory.png"><img src="assets/05-context-memory.png" width="1069" height="1038" alt="第五章 Electron 测试截图：勾选多轮会话记忆完成状态查询与追问，展示拒绝发送保护、内存会话轮次计数、清空会话按钮以及右侧带上下文计数的脱敏观测面板" loading="lazy"></a>
+            <figcaption>实际 Electron 桌面测试截图；使用本机模拟模型与合成夹具，原生确认框由测试脚本预设，系统指标来自测试机实时只读采样。未验证外部真实模型或访问真实用户文件目录，图中不含本机绝对路径或真实用户内容。点击查看大图。</figcaption>
+          </figure>
+        </section>
+
+        <footer>
+          <h3>继续查阅</h3>
+          <ul>
+            <li><a href="code/chapter-05/05-eval-report.json">本章离线 Eval 完整 JSON 报告</a>：查看 12 个场景、朴素切片 vs 原子裁剪对比实验与脱敏审计结果。</li>
+            <li><a href="code/chapter-05/src/session.ts.txt">src/session.ts 完整源码快照</a>：对照阅读工具配对校验、原子分组裁剪与跨轮隐私脱敏实现。</li>
+          </ul>
+          <p><a href="04-trace-eval.html">回到第四章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+        </footer>
+      </article>
+    </main>
+  </div>
+</body>
+</html>

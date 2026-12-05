@@ -25,8 +25,8 @@
         <a href="02-file-search.html"><span class="nav-number">02</span><span class="nav-text">找文件，先把权限说清楚<small class="nav-concept">Tool Catalog · 权限边界与 HITL 审批</small></span></a>
         <a href="03-file-excerpt.html"><span class="nav-number">03</span><span class="nav-text">读一小段正文，学会多步与自纠<small class="nav-concept">多步工具链 · 错误分层与提示注入边界</small></span></a>
         <a href="04-trace-eval.html"><span class="nav-number">04</span><span class="nav-text">让每次调用可观测、可回归评测<small class="nav-concept">脱敏 Trace · Token 归因与离线 Eval</small></span></a>
+        <a href="05-context-memory.html"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
         <p class="nav-heading">接下来探索</p>
-        <span class="nav-planned">多轮上下文与记忆管理 <small>待更新</small></span>
         <span class="nav-planned">协议适配与流式响应 <small>待更新</small></span>
         <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
       </nav>
@@ -48,6 +48,7 @@
           <a class="resource-link" href="02-file-search.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>02 · 找文件，先把权限说清楚</h3><p>一次目录授权、本地文件名查找、两次发送确认与有界枚举。</p><span class="text-link">继续阅读 →</span></a>
           <a class="resource-link" href="03-file-excerpt.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>03 · 读一小段正文，学会多步与自纠</h3><p>受控文件正文摘录、错误分层、多步工具链与三次原生确认。</p><span class="text-link">继续阅读 →</span></a>
           <a class="resource-link" href="04-trace-eval.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>04 · 让每次调用可观测、可回归评测</h3><p>白名单脱敏 Trace、不重叠分阶段耗时与 Token 归因、9 场景离线 Eval。</p><span class="text-link">继续阅读 →</span></a>
+          <a class="resource-link" href="05-context-memory.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>05 · 多轮上下文与记忆管理</h3><p>主进程内存会话窗口、工具配对原子裁剪、跨轮文件隐私隔离与发送确认。</p><span class="text-link">继续阅读 →</span></a>
         </div>
       </section>
       <section class="home-section" aria-labelledby="first-app">
@@ -57,7 +58,7 @@
       </section>
       <section class="home-section" aria-labelledby="planned">
         <div class="section-heading"><h2 id="planned">后续方向</h2><span class="status-badge planned">待更新</span></div>
-        <p>第二章加入了授权目录内的文件名查找，第三章推进到受控正文摘录、错误分层与多步工具链，第四章补齐了脱敏结构化 Trace、耗时与 Token 归因以及确定性离线 Eval。后续继续讨论日常使用与体验打磨；不把现有只读查询扩写成已经具备文件修改或系统管理能力。</p>
+        <p>第二章加入了授权目录内的文件名查找，第三章推进到受控正文摘录、错误分层与多步工具链，第四章补齐了脱敏结构化 Trace、耗时与 Token 归因以及确定性离线 Eval，第五章实现了进程内多轮上下文管理、工具配对原子裁剪与跨轮文件隐私隔离。接下来计划探索<strong>协议适配与流式响应</strong>；不把现有只读查询扩写成已经具备文件修改或系统管理能力。</p>
         <p>每章会交代自己的起点和验证目标，可以单独阅读，也能沿着同一个项目继续。这里列出的是后续方向，不是已经完成的功能。</p>
       </section>
       <footer class="site-footer"><span>每章可以独立阅读，也可以沿着同一个项目继续实践。</span><a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">在 GitHub 查看项目</a></footer>

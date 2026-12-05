@@ -4,6 +4,7 @@ import type {
   TaskMode,
   TaskTrace,
   TokenUsage,
+  TraceContextMeta,
   TraceFinishReason,
   TraceSpan,
   TraceSpanKind,
@@ -100,6 +101,17 @@ export function normalizeTokenUsage(value: unknown): TokenUsage {
   return { status: 'available', promptTokens, completionTokens, totalTokens }
 }
 
+export function sanitizeContextMeta(raw: TraceContextMeta | undefined): TraceContextMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const includedTurns = nonNegativeInt(raw.includedTurns)
+  const droppedTurns = nonNegativeInt(raw.droppedTurns)
+  const estimatedChars = nonNegativeInt(raw.estimatedChars)
+  if (includedTurns === undefined || droppedTurns === undefined || estimatedChars === undefined) {
+    return undefined
+  }
+  return Object.freeze({ includedTurns, droppedTurns, estimatedChars })
+}
+
 export function sanitizeSpanMeta(raw: TraceSpanMeta | undefined): TraceSpanMeta | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const meta: TraceSpanMeta = {}
@@ -115,6 +127,8 @@ export function sanitizeSpanMeta(raw: TraceSpanMeta | undefined): TraceSpanMeta 
   if (lineCount !== undefined) meta.lineCount = lineCount
   const stopReason = sanitizeStopReason(raw.stopReason)
   if (stopReason !== undefined) meta.stopReason = stopReason
+  const context = sanitizeContextMeta(raw.context)
+  if (context !== undefined) meta.context = context
   return Object.keys(meta).length > 0 ? Object.freeze(meta) : undefined
 }
 
@@ -136,6 +150,7 @@ export type TraceRecorderOptions = {
   mode: TaskMode
   now?: () => number
   startedAt?: string
+  context?: TraceContextMeta
 }
 
 type OpenSpanRecord = {
@@ -150,6 +165,7 @@ export class TraceRecorder {
   private readonly taskStartRaw: number
   private readonly spans: TraceSpan[] = []
   private readonly activeSpans = new Set<OpenSpanRecord>()
+  private context: TraceContextMeta | undefined
   private sequence = 0
   private finishedTrace: TaskTrace | null = null
 
@@ -159,6 +175,13 @@ export class TraceRecorder {
     this.now = options.now ?? (() => performance.now())
     this.startedAt = options.startedAt ?? new Date().toISOString()
     this.taskStartRaw = this.now()
+    this.context = sanitizeContextMeta(options.context)
+  }
+
+  setContext(context: TraceContextMeta): void {
+    if (this.finishedTrace) return
+    const safe = sanitizeContextMeta(context)
+    if (safe) this.context = safe
   }
 
   startSpan(kind: TraceSpanKind, name: string, startExtra?: TraceSpanExtra): ActiveSpan {
@@ -290,6 +313,7 @@ export class TraceRecorder {
       mode: this.mode,
       startedAt: this.startedAt,
       durationMs,
+      ...(this.context ? { context: this.context } : {}),
       state,
       stopReason: safeStopReason,
       rounds,

@@ -15,6 +15,8 @@ mkdirSync(artifacts, { recursive: true })
 const requests = []
 let scenario = 'status'
 let includeUsage = true
+let delayedRequestEntered = null
+let resolveDelayedRequest = null
 const fixture = await mkdtemp(join(tmpdir(), 'assistant-desktop-'))
 const searchRoot = join(fixture, 'synthetic-scope')
 await mkdir(join(searchRoot, 'notes'), { recursive: true })
@@ -35,10 +37,16 @@ const server = createServer(async (request, response) => {
   const toolMessages = body.messages.filter(message => message.role === 'tool')
   const toolResult = toolMessages.at(-1)
   let message
-  if (scenario === 'refusal') {
+  if (scenario === 'delayed-session') {
+    delayedRequestEntered?.()
+    await new Promise(resolveDelay => { resolveDelayedRequest = resolveDelay })
+    message = { role: 'assistant', content: '延迟返回：绝不应在窗口销毁后反向写入 sessionStore。' }
+  } else if (scenario === 'refusal') {
     message = { role: 'assistant', content: null, refusal: 'synthetic refusal' }
   } else if (scenario === 'text') {
     message = { role: 'assistant', content: 'synthetic answer without evidence' }
+  } else if (scenario === 'session-followup') {
+    message = { role: 'assistant', content: '模拟模型：已参考带时间戳的历史采样上下文回答上一轮总内存；如需当前实时数值请重新调用只读状态采样。' }
   } else if (scenario === 'excerpt') {
     if (toolMessages.length === 0) {
       message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-excerpt-search', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }] }
@@ -91,7 +99,7 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   const bridge = await page.evaluate(() => ({ methods: Object.keys(window.assistant).sort(), node: typeof window.require }))
-  assert.deepEqual(bridge.methods, ['cancel', 'inspectSystem', 'onEvent', 'run', 'runFiles', 'searchFiles', 'selectDirectory'])
+  assert.deepEqual(bridge.methods, ['cancel', 'clearSession', 'getSessionState', 'inspectSystem', 'onEvent', 'run', 'runFiles', 'searchFiles', 'selectDirectory'])
   assert.equal(bridge.node, 'undefined')
   const preferences = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences())
   assert.equal(preferences.contextIsolation, true)
@@ -503,6 +511,138 @@ try {
   assert.equal(await page.locator('#trace-usage').textContent(), '模型未返回 Token 用量')
   pass('excerpt panel renders markup as plain text, captures synthetic screenshot, and clears on new task')
   pass('trace observability panel renders stopReason, phased durations, available/unavailable token usage, and zero-leak spans')
+
+  // Chapter 5: session IPC boundary, multi-turn confirmation/decline/accept, privacy isolation and clearSession
+  const rogueSession = await application.evaluate(async ({ BrowserWindow }) => {
+    const original = BrowserWindow.getAllWindows()[0]
+    const rogue = new BrowserWindow({ show: false, webPreferences: { preload: original.webContents.getLastWebPreferences().preload, contextIsolation: true, sandbox: true, nodeIntegration: false } })
+    try {
+      await rogue.loadURL('assistant://app/index.html')
+      const outcomes = []
+      for (const script of ['window.assistant.getSessionState()', 'window.assistant.clearSession()']) {
+        try { await rogue.webContents.executeJavaScript(script); outcomes.push(false) } catch { outcomes.push(true) }
+      }
+      return outcomes
+    } finally { rogue.destroy() }
+  })
+  assert.deepEqual(rogueSession, [true, true])
+  await assert.rejects(page.evaluate(() => window.assistant.run({ taskId: 'bad-session-field', text: 'hi', useSession: 'yes' })))
+  await assert.rejects(page.evaluate(() => window.assistant.run({ taskId: 'bad-history-field', text: 'hi', messages: [] })))
+  await dialogs([], 'wait')
+  await page.evaluate(() => { window.pendingSessionSelect = window.assistant.selectDirectory() })
+  await application.evaluate(async () => { await globalThis.dialogEntered })
+  await assert.rejects(page.evaluate(() => window.assistant.clearSession()))
+  await application.evaluate(() => globalThis.resolveSelection({ canceled: true, filePaths: [] }))
+  await page.evaluate(() => window.pendingSessionSelect)
+  pass('session IPC rejects other windows, invalid history payloads, and clearSession during active selection/task')
+
+  await page.reload()
+  await page.waitForFunction(() => document.getElementById('session-state').textContent.includes('当前会话：0 轮'))
+  scenario = 'status'
+  await page.locator('#session-mode').check()
+  await page.locator('#task-input').fill('看看当前电脑状态')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.ok((await page.locator('#session-state').textContent()).includes('当前会话：1 轮'))
+
+  // Round 2 follow-up: first decline native confirmation -> 0 model requests, approval_declined, stays at 1 turn
+  scenario = 'session-followup'
+  await dialogs([0])
+  const beforeSessionDecline = requests.length
+  await page.locator('#task-input').fill('刚才记录的总内存是多少？')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已取消')
+  assert.equal(requests.length, beforeSessionDecline)
+  assert.equal(await page.locator('#trace-status').textContent(), '已拒绝发送')
+  assert.equal(await page.locator('#trace-status').getAttribute('data-stop-reason'), 'approval_declined')
+  assert.ok((await page.locator('#session-state').textContent()).includes('当前会话：1 轮'))
+  const sessionDeclineConfirms = await application.evaluate(() => globalThis.confirmations)
+  assert.equal(sessionDeclineConfirms.length, 1)
+  assert.equal(sessionDeclineConfirms[0].defaultId, 0)
+  assert.equal(sessionDeclineConfirms[0].cancelId, 0)
+  assert.ok(sessionDeclineConfirms[0].message.includes(new URL(environment.ASSISTANT_BASE_URL).host))
+  assert.ok(sessionDeclineConfirms[0].message.includes('本机服务'))
+  assert.ok(sessionDeclineConfirms[0].detail.includes('1 轮历史'))
+  assert.ok(sessionDeclineConfirms[0].detail.includes('绝不含旧文件名、旧文件正文或旧目录授权'))
+
+  // Round 2 follow-up: accept confirmation -> sends timestamped historical status context, updates to 2 turns
+  await dialogs([1])
+  const beforeSessionAccept = requests.length
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(requests.length, beforeSessionAccept + 1)
+  const followupPayload = JSON.stringify(requests.at(-1).messages)
+  assert.ok(followupPayload.includes('[历史采样 @'))
+  assert.ok(followupPayload.includes('可能已过期；询问当前状态必须重新调用 get_system_status'))
+  assert.ok((await page.locator('#session-state').textContent()).includes('当前会话：2 轮'))
+  assert.ok((await page.locator('#trace-counts').textContent()).includes('上下文 1 轮'))
+  await page.locator('#timeline-heading').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: join(artifacts, 'context-memory.png'), fullPage: true, animations: 'disabled' })
+  pass('multi-turn session gates history send with native approval, preserves state on decline, and injects timestamped history on accept')
+
+  // Privacy isolation: first decline initial approval on file task with history -> 0 model requests, approval_declined, grant released, session stays at 2 turns
+  scenario = 'excerpt'
+  await dialogs([0])
+  await select()
+  const beforeFileSessionDecline = requests.length
+  const declinedFileSession = await page.evaluate(() => window.assistant.runFiles({ taskId: 'decline-file-session', text: '查找 report-draft.txt', useSession: true }))
+  assert.equal(declinedFileSession.state, 'cancelled')
+  assert.equal(declinedFileSession.stopReason, 'approval_declined')
+  assert.equal(requests.length, beforeFileSessionDecline)
+  assert.equal((await localTask()).state, 'failed')
+  assert.equal((await page.evaluate(() => window.assistant.getSessionState())).turnCount, 2)
+  const declinedFileConfirms = await application.evaluate(() => globalThis.confirmations)
+  assert.equal(declinedFileConfirms.length, 1)
+  assert.ok(declinedFileConfirms[0].message.includes(new URL(environment.ASSISTANT_BASE_URL).host))
+  assert.ok(declinedFileConfirms[0].detail.includes('2 轮历史'))
+  assert.ok(declinedFileConfirms[0].detail.includes('绝不含旧文件名、旧文件正文或旧目录授权'))
+
+  // Privacy isolation: AI file task with report-draft.txt -> next normal chat turn carries redacted marker and 0 leaks
+  await dialogs([1, 1, 1])
+  await page.locator('#select-directory').click()
+  await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已选择'))
+  await page.locator('#file-mode').check()
+  await page.locator('#task-input').fill('查找并读取 report-draft.txt 第 1 到 4 行')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  const fileSessionConfirms = await application.evaluate(() => globalThis.confirmations)
+  assert.ok(fileSessionConfirms[0].detail.includes('2 轮历史'))
+  assert.ok(fileSessionConfirms[0].detail.includes('绝不含旧文件名、旧文件正文或旧目录授权'))
+  assert.ok((await page.locator('#session-state').textContent()).includes('当前会话：3 轮'))
+
+  scenario = 'text'
+  await dialogs([1])
+  await page.locator('#file-mode').uncheck()
+  const beforeIsolatedChat = requests.length
+  await page.locator('#task-input').fill('概括一下前几轮任务记录')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(requests.length, beforeIsolatedChat + 1)
+  const isolatedPayload = JSON.stringify(requests.at(-1))
+  assert.ok(isolatedPayload.includes('[本轮文件任务的文件名与正文未保留在跨轮历史中]'))
+  for (const forbidden of ['report-draft.txt', '合成周报', 'synthetic-scope', searchRoot, fixture]) {
+    assert.equal(isolatedPayload.includes(forbidden), false, `Cross-turn chat payload leaked file task data: ${forbidden}`)
+  }
+  pass('cross-turn session isolates file task filenames, contents, and directory root from subsequent chat turns')
+
+  // Clear session button resets UI + main-process memory; next turn sends no old history and needs no history confirmation
+  await page.locator('#clear-session').click()
+  await page.waitForFunction(() => document.getElementById('session-state').textContent.includes('当前会话：0 轮 · 约 0 字符'))
+  assert.equal(await page.locator('.message').count(), 0)
+  assert.equal(await page.locator('#file-results li').count(), 0)
+  assert.equal(await page.locator('#file-excerpt-content').isVisible(), false)
+  assert.equal(await page.locator('#trace-spans li').count(), 0)
+  await dialogs([])
+  const beforePostClear = requests.length
+  await page.locator('#task-input').fill('清空后的首轮对话')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(requests.length, beforePostClear + 1)
+  assert.equal((await application.evaluate(() => globalThis.confirmations)).length, 0)
+  assert.deepEqual(requests.at(-1).messages.map(m => m.role), ['system', 'user'])
+  await page.locator('#clear-session').click()
+  await page.waitForFunction(() => document.getElementById('session-state').textContent.includes('当前会话：0 轮'))
+  pass('clear-session resets in-memory session and UI, and subsequent turn sends no prior history')
   scenario = 'status'
 
   await application.evaluate(() => { process.env.ASSISTANT_MODEL = 'local-fixture' })
@@ -519,6 +659,10 @@ try {
   await page.screenshot({ path: join(artifacts, 'narrow.png'), fullPage: true })
   assert.equal(errors.length, 0, errors.join('\n'))
   pass('desktop and narrow layouts render without page errors or horizontal overflow')
+  scenario = 'text'
+  const preCloseResult = await page.evaluate(() => window.assistant.run({ taskId: 'pre-close-session', text: '记录一轮以验证关窗清空', useSession: true }))
+  assert.equal(preCloseResult.state, 'completed')
+  assert.equal((await page.evaluate(() => window.assistant.getSessionState())).turnCount, 1)
   scenario = 'search'
   await dialogs(['wait'])
   await select()
@@ -537,8 +681,29 @@ try {
   await application.evaluate(() => globalThis.resolveApproval({ response: 1 }))
   assert.equal((await localTask()).state, 'failed')
   assert.equal(requests.length, beforeClose)
+  assert.equal((await page.evaluate(() => window.assistant.getSessionState())).turnCount, 0)
+
+  // Async in-flight model race: start a useSession=true chat task, destroy & reopen window while model HTTP response is pending,
+  // then release the delayed HTTP response and verify it NEVER re-commits into sessionStore after clear().
+  scenario = 'delayed-session'
+  let enteredResolve
+  const enteredPromise = new Promise(resolveWait => { enteredResolve = resolveWait })
+  delayedRequestEntered = enteredResolve
+  resolveDelayedRequest = null
+  await page.evaluate(() => { window.pendingDelayedSession = window.assistant.run({ taskId: 'race-close-session', text: '测试窗口销毁竞态', useSession: true }).catch(() => {}) })
+  await enteredPromise
+  const reopenedRace = application.waitForEvent('window')
+  await application.evaluate(({ app, BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].destroy()
+    app.emit('activate')
+  })
+  page = await reopenedRace
+  await page.waitForSelector('#task-input')
+  resolveDelayedRequest?.()
+  await new Promise(resolveTick => setTimeout(resolveTick, 120))
+  assert.equal((await page.evaluate(() => window.assistant.getSessionState())).turnCount, 0)
   await application.evaluate(({ app }) => app.removeListener('before-quit', globalThis.preventTestQuit))
-  pass('closing the owner window invalidates authorization and late approval after reopening')
+  pass('closing the owner window invalidates authorization, clears session memory, and blocks late approval or delayed session commit after reopening')
   console.log(`${passed} desktop checks passed; model responses are local fixtures, measurements are live.`)
 } finally {
   if (application) await application.close()

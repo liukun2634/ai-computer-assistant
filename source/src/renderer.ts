@@ -1,6 +1,7 @@
 import { createIcons, Activity, ArrowUp, Monitor, Square, FolderOpen, Search } from 'lucide'
 import { MAX_INPUT_LENGTH } from './contracts.ts'
 import type { AssistantApi, SystemStatus, TaskResult, TaskTrace, TraceSpanKind, TraceSpanOutcome } from './contracts.ts'
+import type { SessionSnapshot } from './session.ts'
 import { STOP_REASON_LABELS } from './trace.ts'
 
 declare global { interface Window { assistant: AssistantApi } }
@@ -37,14 +38,22 @@ const chooseDirectory = element<HTMLButtonElement>('select-directory')
 const fileQuery = element<HTMLInputElement>('file-query')
 const localSearch = element<HTMLButtonElement>('search-local')
 const fileMode = element<HTMLInputElement>('file-mode')
+const sessionMode = element<HTMLInputElement>('session-mode')
+const clearSessionButton = element<HTMLButtonElement>('clear-session')
+const sessionState = element('session-state')
 let activeTask: string | null = null
 let composing = false
 let choosing = false
+let clearing = false
 let selected = false
 let selectedUntil = 0
 let selectionTimer: ReturnType<typeof setTimeout> | undefined
 
 createIcons({ icons: { Activity, ArrowUp, Monitor, Square, FolderOpen, Search } })
+
+function renderSession(snapshot: SessionSnapshot): void {
+  sessionState.textContent = `当前会话：${snapshot.turnCount} 轮 · 约 ${snapshot.estimatedChars} 字符（仅内存，关窗即清空）`
+}
 
 function clearSelection(): void {
   selected = false
@@ -60,12 +69,14 @@ function refreshInput(): void {
   const text = input.value.trim()
   element('count').textContent = `${text.length} / ${MAX_INPUT_LENGTH}`
   element('input-error').textContent = text.length > MAX_INPUT_LENGTH ? '输入超过长度限制' : ''
-  const busy = Boolean(activeTask) || choosing
+  const busy = Boolean(activeTask) || choosing || clearing
   send.disabled = busy || !text || text.length > MAX_INPUT_LENGTH || (fileMode.checked && !selected)
   chooseDirectory.disabled = busy
   localSearch.disabled = busy || !selected || !fileQuery.value.trim()
   fileQuery.disabled = busy
   fileMode.disabled = busy
+  sessionMode.disabled = busy
+  clearSessionButton.disabled = busy
   inspect.disabled = busy
 }
 
@@ -111,7 +122,10 @@ function renderTrace(trace: TaskTrace): void {
   status.dataset.stopReason = trace.stopReason
   element('trace-summary').dataset.ready = 'true'
   element('trace-duration').textContent = `总计 ${trace.durationMs} ms（模型 ${trace.totalsMs.model} / 工具 ${trace.totalsMs.tool} / 审批 ${trace.totalsMs.approval} / 自纠 ${trace.totalsMs.recovery} ms）`
-  element('trace-counts').textContent = `模型 ${trace.rounds} 轮 · 工具尝试 ${trace.toolAttempts} / 成功 ${trace.toolSuccesses} / 自纠 ${trace.recoverableErrors} 次`
+  const contextSuffix = trace.context
+    ? ` · 上下文 ${trace.context.includedTurns} 轮（裁剪 ${trace.context.droppedTurns}，约 ${trace.context.estimatedChars} 字符）`
+    : ''
+  element('trace-counts').textContent = `模型 ${trace.rounds} 轮 · 工具尝试 ${trace.toolAttempts} / 成功 ${trace.toolSuccesses} / 自纠 ${trace.recoverableErrors} 次${contextSuffix}`
   element('trace-usage').textContent = trace.usage.status === 'available'
     ? `输入 ${trace.usage.promptTokens} / 输出 ${trace.usage.completionTokens} / 合计 ${trace.usage.totalTokens}（Token 不等于精确费用）`
     : '模型未返回 Token 用量'
@@ -135,7 +149,7 @@ function renderTrace(trace: TaskTrace): void {
 }
 
 async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
-  if (activeTask || choosing) return
+  if (activeTask || choosing || clearing) return
   refreshInput()
   const direct = mode === 'status'
   const files = mode === 'local' || (mode === 'model' && fileMode.checked)
@@ -166,9 +180,17 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   appendMessage('user', direct ? '直接采集当前电脑状态' : text)
   refreshInput()
   try {
-    const result: TaskResult = direct ? await window.assistant.inspectSystem(taskId) : mode === 'local' ? await window.assistant.searchFiles({ taskId, query: text }) : files ? await window.assistant.runFiles({ taskId, text }) : await window.assistant.run({ taskId, text })
+    const useSession = sessionMode.checked
+    const result: TaskResult = direct
+      ? await window.assistant.inspectSystem(taskId)
+      : mode === 'local'
+        ? await window.assistant.searchFiles({ taskId, query: text })
+        : files
+          ? await window.assistant.runFiles({ taskId, text, useSession })
+          : await window.assistant.run({ taskId, text, useSession })
     if (result.taskId !== activeTask) throw new Error('Task mismatch')
     appendMessage(result.state !== 'completed' ? 'error' : 'assistant', result.text)
+    if (result.session) renderSession(result.session)
     if (result.trace) renderTrace(result.trace)
     if (result.snapshot) showSnapshot(result.snapshot, direct)
     else element('sample-source').textContent = '本次任务未采集，数值如有显示则为上次结果'
@@ -224,7 +246,7 @@ element<HTMLFormElement>('file-search-form').addEventListener('submit', event =>
 fileQuery.addEventListener('input', refreshInput)
 fileMode.addEventListener('change', refreshInput)
 chooseDirectory.addEventListener('click', async () => {
-  if (activeTask || choosing) return
+  if (activeTask || choosing || clearing) return
   choosing = true
   clearSelection()
   refreshInput()
@@ -238,6 +260,43 @@ chooseDirectory.addEventListener('click', async () => {
     element('scope-state').textContent = selected ? '已选择目录 · 一次使用 · 5 分钟内有效' : '未选择目录'
   } catch { element('scope-state').textContent = '目录选择失败' }
   finally { choosing = false; refreshInput() }
+})
+clearSessionButton.addEventListener('click', async () => {
+  if (activeTask || choosing || clearing) return
+  clearing = true
+  refreshInput()
+  try {
+    const snapshot = await window.assistant.clearSession()
+    renderSession(snapshot)
+    const emptyMsg = document.createElement('p')
+    emptyMsg.className = 'empty'
+    emptyMsg.textContent = '暂无消息'
+    messages.replaceChildren(emptyMsg)
+    element('state').textContent = '就绪'
+    element('file-results').replaceChildren()
+    element('file-result-state').textContent = '暂无查找结果'
+    element('file-excerpt-meta').textContent = '暂无正文摘录'
+    const excerptPre = element<HTMLPreElement>('file-excerpt-content')
+    excerptPre.textContent = ''
+    excerptPre.hidden = true
+    const traceStatus = element('trace-status')
+    traceStatus.textContent = '暂无观测记录'
+    delete traceStatus.dataset.stopReason
+    element('trace-summary').dataset.ready = 'false'
+    element('trace-duration').textContent = '--'
+    element('trace-counts').textContent = '--'
+    element('trace-usage').textContent = '--'
+    element('trace-spans').replaceChildren()
+    const emptyEvent = document.createElement('li')
+    emptyEvent.className = 'empty'
+    emptyEvent.textContent = '暂无执行记录'
+    events.replaceChildren(emptyEvent)
+  } catch {
+    element('state').textContent = '清空会话失败'
+  } finally {
+    clearing = false
+    refreshInput()
+  }
 })
 input.addEventListener('input', refreshInput)
 input.addEventListener('compositionstart', () => { composing = true })
@@ -263,3 +322,4 @@ const unsubscribe = window.assistant.onEvent(event => {
 })
 window.addEventListener('beforeunload', unsubscribe, { once: true })
 refreshInput()
+void window.assistant.getSessionState().then(renderSession).catch(() => {})

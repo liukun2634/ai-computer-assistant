@@ -556,3 +556,55 @@ test('runAgent attaches exact stopReason for approval_declined, budget_exhausted
   assert.equal(cancelTrace.stopReason, 'cancelled')
   assert.equal(cancelTrace.spans[0]?.outcome, 'cancelled')
 })
+
+test('runAgent accepts valid history for follow-up, rejects broken tool pairing before model call, and traces context counts with zero leaks', async () => {
+  const requests: Message[][] = []
+  const validHistory: Message[] = [
+    { role: 'user', content: '查看电脑状态 SECRET_HISTORY_PROMPT_1122' },
+    { role: 'assistant', content: '总内存 16.00 GiB。\n[历史采样 @ 2026-01-01T00:00:00.000Z，可能已过期；询问当前状态必须重新调用 get_system_status]' },
+  ]
+  const recorder = new TraceRecorder({
+    taskId: 'history-followup-1',
+    mode: 'model_chat',
+    now: () => 0,
+    context: { includedTurns: 1, droppedTurns: 0, estimatedChars: 96 },
+  })
+  const result = await runAgent(
+    { taskId: 'history-followup-1', text: '刚才的总内存是多少？' },
+    scripted([{ content: '上次历史采样记录的总内存是 16.00 GiB。', calls: [] }], requests),
+    async () => snapshot,
+    new AbortController().signal,
+    () => {},
+    undefined,
+    recorder,
+    validHistory,
+  )
+  const trace = recorder.finish(result.state, result.stopReason ?? 'completed')
+  assert.equal(result.state, 'completed')
+  assert.equal(requests.length, 1)
+  assert.deepEqual(requests[0]!.map(m => m.role), ['system', 'user', 'assistant', 'user'])
+  assert.equal(requests[0]![1]?.content, validHistory[0]!.content)
+  assert.deepEqual(trace.context, { includedTurns: 1, droppedTurns: 0, estimatedChars: 96 })
+  assert.equal(JSON.stringify(trace).includes('SECRET_HISTORY_PROMPT_1122'), false)
+  assert.equal(JSON.stringify(trace).includes('刚才的总内存是多少'), false)
+
+  // Corrupted history with an orphan tool message must fail before any model call.
+  const brokenRequests: Message[][] = []
+  const orphanHistory: Message[] = [
+    { role: 'tool', tool_call_id: 'orphan-call-99', content: '{"cpuUsagePercent":12}' },
+  ]
+  await assert.rejects(
+    runAgent(
+      { taskId: 'history-broken-1', text: '继续' },
+      scripted([{ content: '不应到达', calls: [] }], brokenRequests),
+      async () => snapshot,
+      new AbortController().signal,
+      () => {},
+      undefined,
+      undefined,
+      orphanHistory,
+    ),
+    error => error instanceof TaskError && error.stopReason === 'config_error',
+  )
+  assert.equal(brokenRequests.length, 0)
+})

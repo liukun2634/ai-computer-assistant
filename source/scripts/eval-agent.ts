@@ -5,10 +5,18 @@ import { fileURLToPath } from 'node:url'
 import { runAgent } from '../src/agent.ts'
 import type { FileTask } from '../src/agent.ts'
 import { RecoverableToolError, TaskCancelled, TaskError } from '../src/contracts.ts'
-import type { StopReason, SystemStatus, TaskMode, TaskTrace, TokenUsage } from '../src/contracts.ts'
+import type { StopReason, SystemStatus, TaskMode, TaskTrace, TokenUsage, TraceContextMeta } from '../src/contracts.ts'
 import type { FileExcerpt } from '../src/file-excerpt.ts'
 import type { SearchResult } from '../src/file-search.ts'
 import type { Message, ModelClient, ModelTurn } from '../src/model.ts'
+import {
+  estimateMessagesChars,
+  FILE_TASK_REDACTED_ASSISTANT_NOTE,
+  naiveSliceProtocolMessages,
+  pruneProtocolMessages,
+  SessionStore,
+  validateToolPairing,
+} from '../src/session.ts'
 import { TraceRecorder } from '../src/trace.ts'
 
 const FIXED_STARTED_AT = '2026-01-01T00:00:00.000Z'
@@ -124,6 +132,8 @@ async function runScenario(
     collectDelayMs?: number
     files?: (clock: Clock) => FileTask
     clock?: Clock
+    history?: readonly Message[]
+    context?: TraceContextMeta
   },
 ): Promise<ScenarioExecution> {
   const clock = options.clock ?? createClock()
@@ -133,6 +143,7 @@ async function runScenario(
     mode: options.mode,
     now: clock.now,
     startedAt: FIXED_STARTED_AT,
+    ...(options.context ? { context: options.context } : {}),
   })
   const controller = new AbortController()
   try {
@@ -147,6 +158,7 @@ async function runScenario(
       () => {},
       options.files ? options.files(clock) : undefined,
       recorder,
+      options.history,
     )
     const stopReason = result.stopReason ?? (result.state === 'completed' ? 'completed' : 'tool_error')
     const trace = recorder.finish(result.state, stopReason)
@@ -581,6 +593,224 @@ async function runSuiteVariant(variant: Variant): Promise<ScenarioReport[]> {
     reports.push(toReport('budget-exhausted', '连续可恢复错误触发 5 轮/4 尝试预算上限', 'budget_exhausted', exec, failures))
   }
 
+  // 10. session-followup-continuity
+  {
+    const store = new SessionStore()
+    const turn1 = await runScenario({
+      taskId: `eval-${variant}-session-turn1`,
+      mode: 'model_chat',
+      prompt: '查看电脑状态',
+      modelDelayMs: 60,
+      collectDelayMs: 20,
+      turns: [
+        {
+          content: null,
+          finishReason: 'tool_calls',
+          usage: { status: 'available', promptTokens: 110, completionTokens: 18, totalTokens: 128 },
+          calls: [{ id: 'c-ses-1', type: 'function', function: { name: 'get_system_status', arguments: '{}' } }],
+        },
+        {
+          content: '当前总内存 16.00 GiB，空闲内存 7.00 GiB，CPU 短窗口占用 24.5%。',
+          finishReason: 'stop',
+          usage: { status: 'available', promptTokens: 160, completionTokens: 28, totalTokens: 188 },
+          calls: [],
+        },
+      ],
+    })
+    store.commitTurn({
+      turnId: `eval-${variant}-session-turn1`,
+      createdAt: FIXED_STARTED_AT,
+      mode: 'model_chat',
+      userText: '查看电脑状态',
+      assistantText: turn1.text,
+      statusSummary: {
+        sampledAt: SNAPSHOT.sampledAt,
+        cpuUsagePercent: SNAPSHOT.cpuUsagePercent,
+        memoryTotalBytes: SNAPSHOT.memoryTotalBytes,
+        memoryFreeBytes: SNAPSHOT.memoryFreeBytes,
+      },
+    })
+    const context = store.buildContext()
+    const contextMeta = {
+      includedTurns: context.includedTurns,
+      droppedTurns: context.droppedTurns,
+      estimatedChars: context.estimatedChars,
+    }
+    const exec = await runScenario({
+      taskId: `eval-${variant}-session-followup`,
+      mode: 'model_chat',
+      prompt: '刚才的总内存是多少？ SECRET_PROMPT_PROBE_9842',
+      modelDelayMs: 65,
+      history: context.messages,
+      context: contextMeta,
+      turns: [
+        {
+          content: '根据 2026-01-01T00:00:00.000Z 的历史采样，总内存为 16.00 GiB；如需当前实时状态需重新采样。',
+          finishReason: 'stop',
+          usage: { status: 'available', promptTokens: 210, completionTokens: 30, totalTokens: 240 },
+          calls: [],
+        },
+      ],
+    })
+    const failures: string[] = []
+    const firstReqText = JSON.stringify(exec.requests[0] ?? [])
+    check(failures, turn1.state === 'completed', `expected turn1 completed, got ${turn1.state}`)
+    check(failures, context.includedTurns === 1 && context.droppedTurns === 0 && context.hasHistoricalStatus, 'expected 1 historical turn with status summary')
+    check(failures, exec.state === 'completed' && exec.stopReason === 'completed', `expected completed, got ${exec.stopReason}`)
+    check(failures, firstReqText.includes(`[历史采样 @ ${FIXED_STARTED_AT}`), 'expected timestamped historical status note in round 2 request')
+    check(failures, firstReqText.includes('16.00 GiB'), 'expected historical memory total in round 2 request')
+    check(failures, validateToolPairing(exec.requests[0] ?? []).valid, 'expected valid tool pairing on follow-up request')
+    check(
+      failures,
+      exec.trace.context?.includedTurns === 1
+        && exec.trace.context?.droppedTurns === 0
+        && exec.trace.context?.estimatedChars === context.estimatedChars,
+      'expected sanitized context counts on TaskTrace',
+    )
+    reports.push(toReport('session-followup-continuity', '多轮会话带入带时间戳的历史采样上下文完成追问', 'completed', exec, failures))
+  }
+
+  // 11. session-file-privacy-isolation
+  {
+    const store = new SessionStore()
+    const turn1 = await runScenario({
+      taskId: `eval-${variant}-session-file-turn1`,
+      mode: 'model_files',
+      prompt: '查找并读取 synthetic-secret-path/report-secret.txt SECRET_PROMPT_PROBE_9842',
+      modelDelayMs: 70,
+      files: clock => ({
+        async search() { clock.advance(25); return SAMPLE_SEARCH },
+        async readExcerpt() { clock.advance(20); return SAMPLE_EXCERPT },
+        async confirmOutput() { clock.advance(100) },
+      }),
+      turns: [
+        {
+          content: null,
+          finishReason: 'tool_calls',
+          usage: { status: 'available', promptTokens: 120, completionTokens: 18, totalTokens: 138 },
+          calls: [{ id: 'c-priv-1', type: 'function', function: { name: 'search_files', arguments: '{"query":"report"}' } }],
+        },
+        {
+          content: null,
+          finishReason: 'tool_calls',
+          usage: { status: 'available', promptTokens: 170, completionTokens: 24, totalTokens: 194 },
+          calls: [{ id: 'c-priv-2', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}' } }],
+        },
+        {
+          content: '已读取 synthetic-secret-path/report-secret.txt，正文含 SECRET_CONTENT_PROBE_7319。',
+          finishReason: 'stop',
+          usage: { status: 'available', promptTokens: 240, completionTokens: 26, totalTokens: 266 },
+          calls: [],
+        },
+      ],
+    })
+    store.commitTurn({
+      turnId: `eval-${variant}-session-file-turn1`,
+      createdAt: FIXED_STARTED_AT,
+      mode: 'model_files',
+      userText: '读取 synthetic-secret-path/report-secret.txt C:\\Users\\synthetic\\report-secret.txt',
+      assistantText: turn1.text,
+      fileTaskRedacted: true,
+    })
+    const context = store.buildContext()
+    const contextMeta = {
+      includedTurns: context.includedTurns,
+      droppedTurns: context.droppedTurns,
+      estimatedChars: context.estimatedChars,
+    }
+    const exec = await runScenario({
+      taskId: `eval-${variant}-session-file-isolation`,
+      mode: 'model_chat',
+      prompt: '上一轮完成了什么任务？',
+      modelDelayMs: 55,
+      history: context.messages,
+      context: contextMeta,
+      turns: [
+        {
+          content: '上一轮是已脱敏的只读文件任务，文件名与正文未保留在跨轮历史中。',
+          finishReason: 'stop',
+          usage: { status: 'available', promptTokens: 165, completionTokens: 24, totalTokens: 189 },
+          calls: [],
+        },
+      ],
+    })
+    const failures: string[] = []
+    const serializedRequests = JSON.stringify(exec.requests)
+    const serializedTrace = JSON.stringify(exec.trace)
+    check(failures, turn1.state === 'completed', `expected file turn1 completed, got ${turn1.state}`)
+    check(failures, exec.state === 'completed' && exec.stopReason === 'completed', `expected completed, got ${exec.stopReason}`)
+    check(failures, serializedRequests.includes(FILE_TASK_REDACTED_ASSISTANT_NOTE), 'expected redacted file task notice in round 2 history')
+    for (const forbidden of [
+      'synthetic-secret-path/report-secret.txt',
+      'report-secret.txt',
+      'SECRET_CONTENT_PROBE_7319',
+      'SECRET_PROMPT_PROBE_9842',
+      'C:\\Users\\',
+    ]) {
+      check(failures, !serializedRequests.includes(forbidden), `round 2 messages leaked forbidden text: ${forbidden}`)
+      check(failures, !serializedTrace.includes(forbidden), `round 2 trace leaked forbidden text: ${forbidden}`)
+    }
+    reports.push(toReport('session-file-privacy-isolation', '跨轮文件任务隐私隔离：下一轮消息与 Trace 零泄露路径与正文', 'completed', exec, failures))
+  }
+
+  // 12. session-atomic-pruning
+  {
+    const sampleProtocol: Message[] = [
+      { role: 'system', content: 'SYSTEM_PROTOCOL_BASE' },
+      { role: 'user', content: '第1轮：查看系统状态' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'prune-call-1', type: 'function', function: { name: 'get_system_status', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'prune-call-1', content: JSON.stringify(SNAPSHOT) },
+      { role: 'assistant', content: '第1轮：CPU 占用 24.5%，总内存 16.00 GiB。' },
+      { role: 'user', content: '第2轮：再次查看系统状态' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'prune-call-2', type: 'function', function: { name: 'get_system_status', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'prune-call-2', content: JSON.stringify(SNAPSHOT) },
+      { role: 'assistant', content: '第2轮：空闲内存 7.00 GiB。' },
+      { role: 'user', content: '第3轮：汇总最近一次状态' },
+    ]
+    const naiveSliced = naiveSliceProtocolMessages(sampleProtocol, 3)
+    const naivePairing = validateToolPairing(naiveSliced)
+    const budgetChars = estimateMessagesChars([sampleProtocol[0]!, ...sampleProtocol.slice(5)])
+    const pruned = pruneProtocolMessages(sampleProtocol, budgetChars)
+    const prunedPairing = validateToolPairing(pruned.messages)
+    const prunedHistory = pruned.messages.slice(1, -1)
+    const exec = await runScenario({
+      taskId: `eval-${variant}-session-atomic-pruning`,
+      mode: 'model_chat',
+      prompt: '第3轮：汇总最近一次状态',
+      modelDelayMs: 55,
+      history: prunedHistory,
+      context: {
+        includedTurns: 1,
+        droppedTurns: pruned.droppedGroups,
+        estimatedChars: estimateMessagesChars(prunedHistory),
+      },
+      turns: [
+        {
+          content: '已基于原子裁剪后保留的最近完整轮次完成总结：空闲内存 7.00 GiB。',
+          finishReason: 'stop',
+          usage: { status: 'available', promptTokens: 205, completionTokens: 28, totalTokens: 233 },
+          calls: [],
+        },
+      ],
+    })
+    const failures: string[] = []
+    check(failures, naivePairing.valid === false && naivePairing.orphanToolCallIds.includes('prune-call-2'), 'expected naive slice to produce orphan tool call prune-call-2')
+    check(failures, pruned.droppedGroups === 1, `expected 1 dropped group, got ${pruned.droppedGroups}`)
+    check(failures, pruned.estimatedChars <= budgetChars, `expected pruned chars ${pruned.estimatedChars} <= ${budgetChars}`)
+    check(failures, prunedPairing.valid === true, 'expected atomic pruning to preserve valid tool pairing')
+    check(failures, exec.state === 'completed' && exec.stopReason === 'completed', `expected completed, got ${exec.stopReason}`)
+    check(failures, validateToolPairing(exec.requests[0] ?? []).valid === true, 'expected valid tool pairing in actual model request')
+    reports.push(toReport('session-atomic-pruning', '协议级原子裁剪按完整组淘汰并始终保持工具调用配对合法', 'completed', exec, failures))
+  }
+
   return reports
 }
 
@@ -706,10 +936,74 @@ async function runLatencyAndUsageExperiment() {
   }
 }
 
+function runContextPruningExperiment() {
+  const protocolMessages: Message[] = [
+    { role: 'system', content: 'SYSTEM_PROTOCOL_BASE' },
+    { role: 'user', content: '第1轮：查看系统状态' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'exp-prune-1', type: 'function', function: { name: 'get_system_status', arguments: '{}' } }],
+    },
+    { role: 'tool', tool_call_id: 'exp-prune-1', content: JSON.stringify(SNAPSHOT) },
+    { role: 'assistant', content: '第1轮：CPU 占用 24.5%，总内存 16.00 GiB。' },
+    { role: 'user', content: '第2轮：再次查看系统状态' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'exp-prune-2', type: 'function', function: { name: 'get_system_status', arguments: '{}' } }],
+    },
+    { role: 'tool', tool_call_id: 'exp-prune-2', content: JSON.stringify(SNAPSHOT) },
+    { role: 'assistant', content: '第2轮：空闲内存 7.00 GiB。' },
+    { role: 'user', content: '第3轮：汇总最近状态' },
+  ]
+  const originalChars = estimateMessagesChars(protocolMessages)
+  const budgetChars = estimateMessagesChars([protocolMessages[0]!, ...protocolMessages.slice(5)])
+  const keepTailCount = 3
+  const naive = naiveSliceProtocolMessages(protocolMessages, keepTailCount)
+  const naivePairing = validateToolPairing(naive)
+  const atomic = pruneProtocolMessages(protocolMessages, budgetChars)
+  const atomicPairing = validateToolPairing(atomic.messages)
+  const withinBudget = atomic.estimatedChars <= budgetChars
+  const passed =
+    naivePairing.valid === false
+    && naivePairing.orphanToolCallIds.includes('exp-prune-2')
+    && atomic.droppedGroups === 1
+    && withinBudget
+    && atomicPairing.valid === true
+    && atomicPairing.orphanToolCallIds.length === 0
+    && atomicPairing.unmatchedAssistantCallIds.length === 0
+
+  return {
+    passed,
+    description: '对比简单尾部切片（naiveSliceProtocolMessages）与原子裁剪（pruneProtocolMessages）：简单切片截断在 assistant(tool_calls) 与 tool 之间导致孤立 tool 消息，原子裁剪按完整组淘汰并始终维持配对合法。',
+    originalMessageCount: protocolMessages.length,
+    originalChars,
+    budgetChars,
+    naiveSlice: {
+      keepTailCount,
+      messageCount: naive.length,
+      validToolPairing: naivePairing.valid,
+      orphanToolCallIds: naivePairing.orphanToolCallIds,
+      unmatchedAssistantCallIds: naivePairing.unmatchedAssistantCallIds,
+    },
+    atomicPrune: {
+      droppedGroups: atomic.droppedGroups,
+      messageCount: atomic.messages.length,
+      estimatedChars: atomic.estimatedChars,
+      withinBudget,
+      validToolPairing: atomicPairing.valid,
+      orphanToolCallIds: atomicPairing.orphanToolCallIds,
+      unmatchedAssistantCallIds: atomicPairing.unmatchedAssistantCallIds,
+    },
+  }
+}
+
 export async function runEvalSuite() {
   const baselineScenarios = await runSuiteVariant('baseline')
   const degradedScenarios = await runSuiteVariant('degraded')
   const latencyExperiment = await runLatencyAndUsageExperiment()
+  const contextPruningExperiment = runContextPruningExperiment()
 
   const regressions = baselineScenarios
     .map((base, index) => {
@@ -731,7 +1025,7 @@ export async function runEvalSuite() {
   const report = {
     schemaVersion: 1 as const,
     generatedAt: FIXED_STARTED_AT,
-    scope: '离线确定性控制流评测：复用生产 runAgent / toolCatalog / parseToolCall / TraceRecorder，使用可控时钟、脚本模型与合成文件夹具；仅验证控制流、权限边界、耗时归因与脱敏不变量，不代表外部真实模型能力。',
+    scope: '离线确定性控制流评测：复用生产 runAgent / toolCatalog / parseToolCall / TraceRecorder / SessionStore / pruneProtocolMessages，使用可控时钟、脚本模型与合成文件夹具；仅验证控制流、权限边界、多轮上下文原子裁剪、跨轮隐私隔离、耗时归因与脱敏不变量，不代表外部真实模型能力。',
     summary: {
       totalScenarios: baselineScenarios.length,
       passedScenarios: baselineScenarios.filter(item => item.passed).length,
@@ -754,6 +1048,7 @@ export async function runEvalSuite() {
         })),
       },
       latencyAttributionAndUsageBoundary: latencyExperiment,
+      contextPruningComparison: contextPruningExperiment,
     },
     redactionAudit: {
       categoriesChecked: SYNTHETIC_PROBES.map(probe => probe.category),
@@ -776,7 +1071,7 @@ if (isMain) {
   const args = process.argv.slice(2)
   const checkMode = args.includes('--check')
   const outFlagIndex = args.indexOf('--out')
-  const defaultReportPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/code/chapter-04/04-eval-report.json')
+  const defaultReportPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/code/chapter-05/05-eval-report.json')
   const targetPath = outFlagIndex >= 0 && args[outFlagIndex + 1] ? resolve(args[outFlagIndex + 1]!) : defaultReportPath
 
   const report = await runEvalSuite()
@@ -784,6 +1079,7 @@ if (isMain) {
   assert.equal(report.experiments.controlledDegradation.productionControlRegressions.length, 2, 'Expected 2 production control regressions when recovery is disabled')
   assert.equal(report.experiments.controlledDegradation.evaluatorAssertionSelfChecks.length, 1, 'Expected 1 evaluator assertion self-check on dishonest partial answer')
   assert.equal(report.experiments.latencyAttributionAndUsageBoundary.passed, true, 'Latency attribution and partial usage experiment failed')
+  assert.equal(report.experiments.contextPruningComparison.passed, true, 'Context pruning comparison experiment failed')
   assert.equal(report.redactionAudit.passed, true, `Redaction leak detected: ${report.redactionAudit.leakedCategories.join(', ')}`)
 
   const formatted = `${JSON.stringify(report, null, 2)}\n`

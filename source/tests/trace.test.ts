@@ -189,14 +189,26 @@ test('TraceRecorder strict allowlist strips paths, file contents, credentials an
   assert.equal(toolSpan.toolName, undefined)
   assert.equal(toolSpan.errorCode, undefined)
   assert.deepEqual(toolSpan.meta, { resultCount: 2, scannedEntries: 10, partial: false })
+
+  // Context metadata allowlist accepts only non-negative integers and strips text probes.
+  const ctxRecorder = new TraceRecorder({ taskId: 'redact-ctx-1', mode: 'model_chat', now: () => 0 })
+  ctxRecorder.setContext({
+    includedTurns: 2,
+    droppedTurns: 1,
+    estimatedChars: 340,
+    rawHistory: 'SECRET_HISTORY_NEVER_LEAK',
+  } as unknown as { includedTurns: number; droppedTurns: number; estimatedChars: number })
+  const ctxTrace = ctxRecorder.finish('completed', 'completed')
+  assert.deepEqual(ctxTrace.context, { includedTurns: 2, droppedTurns: 1, estimatedChars: 340 })
+  assert.equal(JSON.stringify(ctxTrace).includes('SECRET_HISTORY_NEVER_LEAK'), false)
 })
 
 test('offline eval runner is deterministic across runs and catches degraded regressions with zero leaks', async () => {
   const first = await runEvalSuite()
   const second = await runEvalSuite()
   assert.deepEqual(first, second)
-  assert.equal(first.summary.totalScenarios, 9)
-  assert.equal(first.summary.passedScenarios, 9)
+  assert.equal(first.summary.totalScenarios, 12)
+  assert.equal(first.summary.passedScenarios, 12)
   assert.deepEqual(first.summary.failedIds, [])
   assert.deepEqual(
     first.experiments.controlledDegradation.productionControlRegressionIds,
@@ -207,6 +219,10 @@ test('offline eval runner is deterministic across runs and catches degraded regr
     ['search-partial-honest'],
   )
   assert.equal(first.experiments.latencyAttributionAndUsageBoundary.passed, true)
+  assert.equal(first.experiments.contextPruningComparison.passed, true)
+  assert.equal(first.experiments.contextPruningComparison.naiveSlice.validToolPairing, false)
+  assert.equal(first.experiments.contextPruningComparison.atomicPrune.validToolPairing, true)
+  assert.equal(first.experiments.contextPruningComparison.atomicPrune.withinBudget, true)
   assert.equal(first.redactionAudit.passed, true)
   assert.deepEqual(first.redactionAudit.leakedCategories, [])
 })

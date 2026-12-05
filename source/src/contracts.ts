@@ -6,6 +6,8 @@ export const EVENT_CHANNEL = 'assistant:event'
 export const SELECT_CHANNEL = 'assistant:select-directory'
 export const SEARCH_CHANNEL = 'assistant:search'
 export const FILE_RUN_CHANNEL = 'assistant:run-files'
+export const CLEAR_SESSION_CHANNEL = 'assistant:clear-session'
+export const SESSION_STATE_CHANNEL = 'assistant:session-state'
 
 export type SystemStatus = {
   sampledAt: string
@@ -46,6 +48,12 @@ export type TraceToolName = 'get_system_status' | 'search_files' | 'read_file_ex
 export type TraceFinishReason = 'stop' | 'tool_calls' | 'refusal' | 'other'
 export type TaskMode = 'status_direct' | 'local_search' | 'model_chat' | 'model_files'
 
+export type TraceContextMeta = {
+  includedTurns: number
+  droppedTurns: number
+  estimatedChars: number
+}
+
 export type TraceSpanMeta = {
   resultCount?: number
   scannedEntries?: number
@@ -54,6 +62,7 @@ export type TraceSpanMeta = {
   byteLength?: number
   lineCount?: number
   stopReason?: StopReason
+  context?: TraceContextMeta
 }
 
 export type TraceSpan = {
@@ -91,10 +100,11 @@ export type TaskTrace = {
     approval: number
     recovery: number
   }
+  context?: TraceContextMeta
   spans: readonly TraceSpan[]
 }
 
-export type TaskRequest = { taskId: string; text: string }
+export type TaskRequest = { taskId: string; text: string; useSession?: boolean }
 export type SearchRequest = { taskId: string; query: string }
 export type DirectorySelection = { selected: false } | { selected: true; expiresAt: number }
 export type TaskResult = {
@@ -103,6 +113,7 @@ export type TaskResult = {
   text: string
   stopReason?: StopReason
   trace?: TaskTrace
+  session?: import('./session.ts').SessionSnapshot
   snapshot?: SystemStatus
   search?: import('./file-search.ts').SearchResult
   excerpt?: import('./file-excerpt.ts').FileExcerpt
@@ -114,6 +125,8 @@ export type AssistantApi = {
   selectDirectory(): Promise<DirectorySelection>
   searchFiles(request: SearchRequest): Promise<TaskResult>
   runFiles(request: TaskRequest): Promise<TaskResult>
+  clearSession(): Promise<import('./session.ts').SessionSnapshot>
+  getSessionState(): Promise<import('./session.ts').SessionSnapshot>
   cancel(taskId: string): Promise<void>
   onEvent(listener: (event: TaskEvent) => void): () => void
 }
@@ -150,7 +163,8 @@ export function parseTaskRequest(value: unknown): TaskRequest {
     throw new TaskError('任务请求必须是对象。')
   }
   const request = value as Record<string, unknown>
-  if (Object.keys(request).sort().join(',') !== 'taskId,text') {
+  const keys = Object.keys(request).sort().join(',')
+  if (keys !== 'taskId,text' && keys !== 'taskId,text,useSession') {
     throw new TaskError('任务请求包含不支持的字段。')
   }
   const taskId = parseTaskId(request.taskId)
@@ -158,6 +172,12 @@ export function parseTaskRequest(value: unknown): TaskRequest {
   const text = request.text.trim()
   if (!text || text.length > MAX_INPUT_LENGTH) {
     throw new TaskError('请输入 1 到 4000 个字符。')
+  }
+  if ('useSession' in request) {
+    if (typeof request.useSession !== 'boolean') {
+      throw new TaskError('多轮会话参数必须是布尔值。')
+    }
+    return { taskId, text, useSession: request.useSession }
   }
   return { taskId, text }
 }

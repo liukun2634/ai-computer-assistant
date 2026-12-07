@@ -19,6 +19,7 @@
           <div class="composer-toggles">
             <label class="mode-toggle"><input id="session-mode" type="checkbox">多轮会话记忆</label>
             <label class="mode-toggle file-mode"><input id="file-mode" type="checkbox">AI 文件任务</label>
+            <label id="mcp-mode-label" class="mode-toggle mcp-mode" title="需配置 ASSISTANT_MCP_DEMO=true"><input id="mcp-mode" type="checkbox" disabled>外部 MCP 工具<span id="mcp-mode-hint" class="mcp-hint">（需配置 ASSISTANT_MCP_DEMO=true）</span></label>
             <button id="clear-session" type="button" class="clear-session">清空会话</button>
           </div>
         </div>
@@ -38,6 +39,11 @@
         <div class="section-heading"><h2 id="excerpt-heading">文件内容摘录</h2></div>
         <p id="file-excerpt-meta" role="status">暂无正文摘录</p>
         <pre id="file-excerpt-content" aria-label="文件正文摘录" hidden></pre>
+      </section>
+      <section class="mcp-result" aria-labelledby="mcp-heading">
+        <div class="section-heading"><h2 id="mcp-heading">外部 MCP 结果</h2></div>
+        <p id="mcp-result-meta" role="status">暂无外部 MCP 工具结果</p>
+        <pre id="mcp-result-content" aria-label="外部 MCP 工具输出" hidden></pre>
       </section>
       <div class="section-heading"><h2>电脑状态</h2><button id="inspect" type="button"><i data-lucide="activity"></i>状态采集</button></div>
       <div id="snapshot" class="snapshot" data-ready="false">

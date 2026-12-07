@@ -2,9 +2,10 @@ import { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron
 import type { IpcMainInvokeEvent } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { CANCEL_CHANNEL, CLEAR_SESSION_CHANNEL, EVENT_CHANNEL, FILE_RUN_CHANNEL, RUN_CHANNEL, SEARCH_CHANNEL, SELECT_CHANNEL, SESSION_STATE_CHANNEL, STATUS_CHANNEL, TaskCancelled, TaskError, parseTaskId, parseTaskRequest } from './contracts.ts'
-import type { StopReason, TaskEvent, TaskMode, TaskResult } from './contracts.ts'
+import { CANCEL_CHANNEL, CLEAR_SESSION_CHANNEL, EVENT_CHANNEL, FILE_RUN_CHANNEL, MCP_STATE_CHANNEL, RUN_CHANNEL, SEARCH_CHANNEL, SELECT_CHANNEL, SESSION_STATE_CHANNEL, STATUS_CHANNEL, TaskCancelled, TaskError, parseTaskId, parseTaskRequest } from './contracts.ts'
+import type { McpState, StopReason, TaskEvent, TaskMode, TaskResult } from './contracts.ts'
 import { runAgent } from './agent.ts'
+import { formatMcpConfirmDetail, StdioMcpClient } from './mcp-client.ts'
 import { createModel, modelEndpoint } from './model.ts'
 import type { ModelConfig } from './model.ts'
 import { parseApiMode, parseStreamFlag } from './protocol.ts'
@@ -54,6 +55,7 @@ async function confirmSend(
   detail: string,
   signal: AbortSignal,
   declineMessage = '已拒绝发送，本次 AI 文件任务未完成；目录授权已释放。',
+  confirmLabel = '同意发送',
 ): Promise<void> {
   signal.throwIfAborted()
   const owner = mainWindow
@@ -65,7 +67,7 @@ async function confirmSend(
       signal.addEventListener('abort', aborted, { once: true })
       void dialog.showMessageBox(owner, {
         type: 'warning', title: '确认发送给模型服务', message, detail,
-        buttons: ['取消', '同意发送'], defaultId: 0, cancelId: 0, noLink: true, signal,
+        buttons: ['取消', confirmLabel], defaultId: 0, cancelId: 0, noLink: true, signal,
       }).then(result => resolve(result.response), reject).finally(() => signal.removeEventListener('abort', aborted))
     })
   } catch (error) {
@@ -76,6 +78,19 @@ async function confirmSend(
   signal.throwIfAborted()
   if (owner !== mainWindow || owner.isDestroyed()) throw new TaskCancelled('窗口已关闭。', 'window_closed')
   if (response !== 1) throw new TaskCancelled(declineMessage, 'approval_declined')
+}
+
+function parseMcpDemoFlag(value?: string): boolean {
+  if (value === undefined) return false
+  const normalized = value.trim().toLowerCase()
+  if (normalized === '' || normalized === 'false' || normalized === '0') return false
+  if (normalized === 'true' || normalized === '1') return true
+  throw new TaskError('ASSISTANT_MCP_DEMO 配置无效，仅支持 true、false、1 或 0。', 'config_error')
+}
+
+function getMcpState(): McpState {
+  const enabled = parseMcpDemoFlag(process.env.ASSISTANT_MCP_DEMO)
+  return enabled ? { enabled: true, serverId: 'demo' } : { enabled: false }
 }
 
 function formatSessionNotice(context: ContextBuildResult): string {
@@ -106,7 +121,7 @@ function formatServiceTarget(endpoint: URL, apiMode: ApiMode, stream: boolean): 
 function commitCompletedTurn(
   owner: BrowserWindow | null,
   startSessionEpoch: number,
-  mode: 'model_chat' | 'model_files',
+  mode: 'model_chat' | 'model_files' | 'model_mcp',
   taskId: string,
   userText: string,
   result: TaskResult,
@@ -128,6 +143,17 @@ function commitCompletedTurn(
         memoryFreeBytes: result.snapshot.memoryFreeBytes,
       }
     : undefined
+  if (mode === 'model_mcp') {
+    return sessionStore.commitTurn({
+      turnId: taskId,
+      createdAt: new Date().toISOString(),
+      mode,
+      userText: '',
+      assistantText: '',
+      mcpTaskRedacted: true,
+      ...(statusSummary ? { statusSummary } : {}),
+    })
+  }
   if (mode === 'model_files') {
     return sessionStore.commitTurn({
       turnId: taskId,
@@ -212,7 +238,7 @@ async function perform(
       persistTrace(finalized)
       return { taskId, state: 'failed', stopReason, text: error.message, trace: finalized }
     }
-    const stopReason: StopReason = mode === 'model_chat' || mode === 'model_files' ? 'model_error' : 'tool_error'
+    const stopReason: StopReason = mode === 'model_chat' || mode === 'model_files' || mode === 'model_mcp' ? 'model_error' : 'tool_error'
     const finalized = trace.finish('failed', stopReason)
     persistTrace(finalized)
     return { taskId, state: 'failed', stopReason, text: '请求失败，请检查本地模型配置或服务状态。', trace: finalized }
@@ -310,6 +336,9 @@ app.whenReady().then(async () => {
   ipcMain.handle(FILE_RUN_CHANNEL, (event, value: unknown) => {
     validateSender(event)
     const request = parseTaskRequest(value)
+    if (request.useMcp === true) {
+      throw new TaskError('AI 文件任务与外部 MCP 工具任务请分开执行。', 'config_error')
+    }
     const owner = mainWindow
     const startSessionEpoch = sessionEpoch
     return perform(request.taskId, 'model_files', async (signal, trace) => {
@@ -378,7 +407,116 @@ app.whenReady().then(async () => {
     const request = parseTaskRequest(value)
     const owner = mainWindow
     const startSessionEpoch = sessionEpoch
-    return perform(request.taskId, 'model_chat', async (signal, trace) => {
+    const useMcp = request.useMcp === true
+    const mode: TaskMode = useMcp ? 'model_mcp' : 'model_chat'
+    return perform(request.taskId, mode, async (signal, trace) => {
+      if (useMcp) {
+        if (!parseMcpDemoFlag(process.env.ASSISTANT_MCP_DEMO)) {
+          throw new TaskError('尚未启用内置演示 MCP 服务，请设置 ASSISTANT_MCP_DEMO=true 后重试。', 'config_error')
+        }
+        const { config, apiMode, stream } = loadModelConfig()
+        trace.setProtocol({ apiMode, streamed: stream })
+        const endpoint = modelEndpoint(config)
+        const target = formatServiceTarget(endpoint, apiMode, stream)
+        const demoServerScript = join(app.getAppPath(), 'scripts', 'mcp-demo-server.mjs')
+        const mcpClient = new StdioMcpClient({
+          serverId: 'demo',
+          command: process.execPath,
+          args: [demoServerScript],
+          electronRunAsNode: true,
+        })
+        try {
+          publish({ taskId: request.taskId, stage: 'tool', message: '连接内置只读演示 MCP 服务并发现工具' })
+          await mcpClient.connect(signal)
+          const discovered = await mcpClient.listTools(signal)
+          if (discovered.length === 0) {
+            throw new TaskError('外部 MCP 服务未暴露可用工具。', 'tool_error')
+          }
+          const model = createModel(
+            config,
+            false,
+            discovered.map(tool => ({
+              name: tool.namespacedName,
+              description: tool.description,
+              parameters: tool.parameters,
+            })),
+          )
+          const useSession = request.useSession === true
+          const context = useSession ? sessionStore.buildContext() : undefined
+          const contextMeta = context
+            ? {
+                includedTurns: context.includedTurns,
+                droppedTurns: context.droppedTurns,
+                estimatedChars: context.estimatedChars,
+              }
+            : undefined
+          if (contextMeta) trace.setContext(contextMeta)
+          const historyNotice = context && context.includedTurns > 0
+            ? `\n多轮历史范围：${formatSessionNotice(context)}`
+            : ''
+          const approvalSpan = trace.startSpan(
+            'approval',
+            'approval.initial_send',
+            contextMeta ? { meta: { context: contextMeta } } : undefined,
+          )
+          try {
+            await confirmSend(
+              `第一次发送（含 MCP 工具）：${target}`,
+              `协议模式：${apiMode}（${stream ? '流式' : '非流式'}）。本轮输入与已发现的外部 MCP 工具清单将发送给上述服务；子进程仅获得最小白名单环境变量，不含凭据。${historyNotice}\n已发现外部 MCP 工具：${discovered.map(tool => tool.namespacedName).join(', ')}\n输入（JSON 转义）：\n${JSON.stringify(request.text)}`,
+              signal,
+              '已拒绝发送，本次外部 MCP 工具任务未发送给模型服务。',
+            )
+          } catch (error) {
+            if (error instanceof TaskCancelled) {
+              approvalSpan.end(error.stopReason === 'approval_declined' ? 'declined' : 'cancelled')
+            } else if (signal.aborted) {
+              approvalSpan.end('cancelled')
+            } else {
+              approvalSpan.end('error')
+            }
+            throw error
+          }
+          approvalSpan.end('ok')
+          const result = await runAgent(
+            request,
+            model,
+            collectSystemStatus,
+            signal,
+            publish,
+            undefined,
+            trace,
+            context && context.includedTurns > 0 ? context.messages : undefined,
+            {
+              tools: discovered,
+              confirmCall: (tool, args, currentSignal) => confirmSend(
+                `确认调用外部 MCP 工具：${tool.serverId}/${tool.rawName}`,
+                formatMcpConfirmDetail('call', {
+                  serverId: tool.serverId,
+                  toolName: tool.rawName,
+                  namespacedName: tool.namespacedName,
+                  args,
+                }),
+                currentSignal,
+                '已拒绝调用外部 MCP 工具，本次任务已停止，未执行子进程调用。',
+                '同意调用',
+              ),
+              callTool: (tool, args, currentSignal) => mcpClient.callTool(tool.rawName, args, currentSignal),
+              confirmOutput: (output, currentSignal) => confirmSend(
+                `回传外部 MCP 工具输出：${target}`,
+                formatMcpConfirmDetail('output', output),
+                currentSignal,
+                '已拒绝回传外部 MCP 工具输出，本次任务已停止。',
+              ),
+            },
+          )
+          signal.throwIfAborted()
+          if (!useSession) return result
+          const sessionSnapshot = commitCompletedTurn(owner, startSessionEpoch, 'model_mcp', request.taskId, request.text, result)
+          return { ...result, session: sessionSnapshot }
+        } finally {
+          mcpClient.close()
+        }
+      }
       const { config, apiMode, stream } = loadModelConfig()
       trace.setProtocol({ apiMode, streamed: stream })
       const useSession = request.useSession === true
@@ -431,6 +569,11 @@ app.whenReady().then(async () => {
       const sessionSnapshot = commitCompletedTurn(owner, startSessionEpoch, 'model_chat', request.taskId, request.text, result)
       return { ...result, session: sessionSnapshot }
     })
+  })
+  ipcMain.handle(MCP_STATE_CHANNEL, (event, value: unknown) => {
+    validateSender(event)
+    if (value !== undefined) throw new TaskError('查询 MCP 状态不接受额外参数。', 'config_error')
+    return getMcpState()
   })
   ipcMain.handle(CLEAR_SESSION_CHANNEL, (event, value: unknown) => {
     validateSender(event)

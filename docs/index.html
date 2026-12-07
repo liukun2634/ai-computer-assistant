@@ -27,8 +27,9 @@
         <a href="04-trace-eval.html"><span class="nav-number">04</span><span class="nav-text">让每次调用可观测、可回归评测<small class="nav-concept">脱敏 Trace · Token 归因与离线 Eval</small></span></a>
         <a href="05-context-memory.html"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
         <a href="06-protocol-streaming.html"><span class="nav-number">06</span><span class="nav-text">协议适配与流式响应<small class="nav-concept">Protocol Adapter · 流式组装与取消边界</small></span></a>
+        <a href="07-mcp-and-ops.html"><span class="nav-number">07</span><span class="nav-text">MCP 外部工具与交付运维<small class="nav-concept">MCP Stdio Client · 隔离治理与发布自检</small></span></a>
         <p class="nav-heading">接下来探索</p>
-        <span class="nav-planned">MCP 外部工具与交付运维 <small>待更新</small></span>
+        <span class="nav-planned">桌面打包与按需检索扩展 <small>待更新</small></span>
         <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
       </nav>
     </details>
@@ -51,6 +52,7 @@
           <a class="resource-link" href="04-trace-eval.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>04 · 让每次调用可观测、可回归评测</h3><p>白名单脱敏 Trace、不重叠分阶段耗时与 Token 归因、9 场景离线 Eval。</p><span class="text-link">继续阅读 →</span></a>
           <a class="resource-link" href="05-context-memory.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>05 · 多轮上下文与记忆管理</h3><p>主进程内存会话窗口、工具配对原子裁剪、跨轮文件隐私隔离与发送确认。</p><span class="text-link">继续阅读 →</span></a>
           <a class="resource-link" href="06-protocol-streaming.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>06 · 协议适配与流式响应</h3><p>协议无关内部模型、Chat/Responses 双向映射、安全流式缓冲与 15 场景离线 Eval。</p><span class="text-link">继续阅读 →</span></a>
+          <a class="resource-link" href="07-mcp-and-ops.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>07 · MCP 外部工具与交付运维</h3><p>零依赖 JSON-RPC 2.0 over stdio、命名空间隔离与三次审批、6 项发布前体检与 18 场景 Eval。</p><span class="text-link">继续阅读 →</span></a>
         </div>
       </section>
       <section class="home-section" aria-labelledby="first-app">
@@ -60,7 +62,7 @@
       </section>
       <section class="home-section" aria-labelledby="planned">
         <div class="section-heading"><h2 id="planned">后续方向</h2><span class="status-badge planned">待更新</span></div>
-        <p>第二章加入了授权目录内的文件名查找，第三章推进到受控正文摘录、错误分层与多步工具链，第四章补齐了脱敏结构化 Trace、耗时与 Token 归因以及确定性离线 Eval，第五章实现了进程内多轮上下文管理、工具配对原子裁剪与跨轮文件隐私隔离，第六章进一步抽出协议无关内部模型并支持 Chat Completions / Responses API 双协议与安全流式缓冲。接下来计划探索<strong>MCP 外部工具与交付运维</strong>；不把现有只读查询扩写成已经具备文件修改或系统管理能力。</p>
+        <p>第二章加入了授权目录内的文件名查找，第三章推进到受控正文摘录、错误分层与多步工具链，第四章补齐了脱敏结构化 Trace、耗时与 Token 归因以及确定性离线 Eval，第五章实现了进程内多轮上下文管理、工具配对原子裁剪与跨轮文件隐私隔离，第六章抽出协议无关内部模型并支持 Chat Completions / Responses API 双协议与安全流式缓冲，第七章进一步落地零依赖 MCP stdio 外部工具隔离治理与 6 项发布前只读体检。接下来计划探索<strong>桌面打包与按需检索扩展</strong>；不把现有只读查询扩写成已经具备文件修改、系统管理或正式签名安装包能力。</p>
         <p>每章会交代自己的起点和验证目标，可以单独阅读，也能沿着同一个项目继续。这里列出的是后续方向，不是已经完成的功能。</p>
       </section>
       <footer class="site-footer"><span>每章可以独立阅读，也可以沿着同一个项目继续实践。</span><a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">在 GitHub 查看项目</a></footer>

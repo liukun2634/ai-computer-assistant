@@ -224,8 +224,8 @@ test('offline eval runner is deterministic across runs and catches degraded regr
   const first = await runEvalSuite()
   const second = await runEvalSuite()
   assert.deepEqual(first, second)
-  assert.equal(first.summary.totalScenarios, 15)
-  assert.equal(first.summary.passedScenarios, 15)
+  assert.equal(first.summary.totalScenarios, 18)
+  assert.equal(first.summary.passedScenarios, 18)
   assert.deepEqual(first.summary.failedIds, [])
   assert.deepEqual(
     first.experiments.controlledDegradation.productionControlRegressionIds,
@@ -241,6 +241,7 @@ test('offline eval runner is deterministic across runs and catches degraded regr
   assert.equal(first.experiments.contextPruningComparison.atomicPrune.validToolPairing, true)
   assert.equal(first.experiments.contextPruningComparison.atomicPrune.withinBudget, true)
   assert.equal(first.experiments.protocolAndStreamingParity.passed, true)
+  assert.equal(first.experiments.mcpIsolationAndApproval.passed, true)
   assert.equal(first.redactionAudit.passed, true)
   assert.ok(first.redactionAudit.rawTracesScanned > 0)
   assert.equal(first.redactionAudit.reportScanned, true)

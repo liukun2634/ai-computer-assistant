@@ -91,6 +91,19 @@ const server = createServer(async (request, response) => {
     } else {
       message = { role: 'assistant', content: '模拟模型：已收到长正文摘录。' }
     }
+  } else if (scenario === 'mcp') {
+    if (toolCount === 0) {
+      message = {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'call-mcp-demo', type: 'function', function: { name: 'mcp__demo__runtime_info', arguments: '{}' } }],
+      }
+    } else {
+      message = {
+        role: 'assistant',
+        content: '模拟模型：已调用外部只读演示 MCP 工具 mcp__demo__runtime_info，收到运行环境摘要（协议 2025-03-26，未读取文件系统或环境变量）。',
+      }
+    }
   } else if (toolCount > 0) {
     message = { role: 'assistant', content: scenario === 'search' ? '模拟模型：在本轮授权目录中找到两条 report 文件名。未读取文件正文。' : '测试响应：已收到只读工具返回的真实数据。CPU 为短窗口采样，不能据此判断持续故障。' }
   } else {
@@ -229,7 +242,7 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   const bridge = await page.evaluate(() => ({ methods: Object.keys(window.assistant).sort(), node: typeof window.require }))
-  assert.deepEqual(bridge.methods, ['cancel', 'clearSession', 'getSessionState', 'inspectSystem', 'onEvent', 'run', 'runFiles', 'searchFiles', 'selectDirectory'])
+  assert.deepEqual(bridge.methods, ['cancel', 'clearSession', 'getMcpState', 'getSessionState', 'inspectSystem', 'onEvent', 'run', 'runFiles', 'searchFiles', 'selectDirectory'])
   assert.equal(bridge.node, 'undefined')
   const preferences = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences())
   assert.equal(preferences.contextIsolation, true)
@@ -859,6 +872,139 @@ try {
     delete process.env.ASSISTANT_STREAM
   })
   pass('truncated SSE stream fails explicitly with no partial completed bubble, and invalid protocol/stream env config fast-fails')
+
+  // Chapter 7: MCP disabled-by-default boundary, rogue window rejection, invalid env config, 3 native approvals (decline call/output & accept all), UI panel, zero-leak trace, session redaction, and mcp-ops.png
+  await application.evaluate(() => { delete process.env.ASSISTANT_MCP_DEMO })
+  await page.reload()
+  await page.waitForSelector('#mcp-mode')
+  assert.deepEqual(await page.evaluate(() => window.assistant.getMcpState()), { enabled: false })
+  assert.equal(await page.locator('#mcp-mode').isDisabled(), true)
+  assert.ok((await page.locator('#mcp-mode-hint').textContent()).includes('需配置 ASSISTANT_MCP_DEMO=true'))
+  const beforeMcpDisabled = requests.length
+  const disabledMcpResult = await page.evaluate(() => window.assistant.run({ taskId: 'mcp-disabled-test', text: '查询运行环境', useMcp: true }))
+  assert.equal(disabledMcpResult.state, 'failed')
+  assert.equal(disabledMcpResult.stopReason, 'config_error')
+  await application.evaluate(() => { process.env.ASSISTANT_MCP_DEMO = 'maybe' })
+  const badMcpEnvResult = await page.evaluate(() => window.assistant.run({ taskId: 'mcp-bad-env', text: '查询运行环境', useMcp: true }))
+  assert.equal(badMcpEnvResult.state, 'failed')
+  assert.equal(badMcpEnvResult.stopReason, 'config_error')
+  assert.equal(requests.length, beforeMcpDisabled)
+  await assert.rejects(page.evaluate(() => window.assistant.run({ taskId: 'mcp-bad-flag', text: '查询', useMcp: 'yes' })))
+
+  await application.evaluate(() => { process.env.ASSISTANT_MCP_DEMO = 'true' })
+  assert.deepEqual(await page.evaluate(() => window.assistant.getMcpState()), { enabled: true, serverId: 'demo' })
+  const rogueMcpRejected = await application.evaluate(async ({ BrowserWindow }) => {
+    const original = BrowserWindow.getAllWindows()[0]
+    const rogue = new BrowserWindow({ show: false, webPreferences: { preload: original.webContents.getLastWebPreferences().preload, contextIsolation: true, sandbox: true, nodeIntegration: false } })
+    try {
+      await rogue.loadURL('assistant://app/index.html')
+      try { await rogue.webContents.executeJavaScript('window.assistant.getMcpState()'); return false } catch { return true }
+    } finally { rogue.destroy() }
+  })
+  assert.equal(rogueMcpRejected, true)
+  pass('MCP is disabled by default, rejects invalid env/IPC flags and rogue windows, and reports enabled state when ASSISTANT_MCP_DEMO=true')
+
+  scenario = 'mcp'
+  // Pre-call decline -> 1 model request, 0 tool executions, approval_declined
+  await dialogs([1, 0])
+  const beforeMcpCallDecline = requests.length
+  const callDeclinedMcp = await page.evaluate(() => window.assistant.run({ taskId: 'mcp-decline-call', text: '测试拒绝调用外部 MCP 工具', useMcp: true }))
+  assert.equal(callDeclinedMcp.state, 'cancelled')
+  assert.equal(callDeclinedMcp.stopReason, 'approval_declined')
+  assert.equal(callDeclinedMcp.mcp, undefined)
+  assert.equal(requests.length - beforeMcpCallDecline, 1)
+  assert.equal(callDeclinedMcp.trace?.spans.some(span => span.name === 'approval.mcp_call' && span.outcome === 'declined'), true)
+  assert.equal(callDeclinedMcp.trace?.spans.some(span => span.kind === 'tool'), false)
+
+  // Pre-output decline -> 1 model request (no round 2), approval_declined, no tool message sent to model
+  await dialogs([1, 1, 0])
+  const beforeMcpOutputDecline = requests.length
+  const outputDeclinedMcp = await page.evaluate(() => window.assistant.run({ taskId: 'mcp-decline-output', text: '测试拒绝回传外部 MCP 输出', useMcp: true }))
+  assert.equal(outputDeclinedMcp.state, 'cancelled')
+  assert.equal(outputDeclinedMcp.stopReason, 'approval_declined')
+  assert.equal(outputDeclinedMcp.mcp, undefined)
+  assert.equal(requests.length - beforeMcpOutputDecline, 1)
+  assert.equal(outputDeclinedMcp.trace?.spans.some(span => span.name === 'approval.mcp_output' && span.outcome === 'declined'), true)
+  pass('MCP native approvals block tool execution on call decline and block round-2 send on output decline')
+
+  // Full UI end-to-end MCP demo server round trip + session redaction + screenshot
+  await page.reload()
+  await page.waitForFunction(() => document.getElementById('mcp-mode') && !document.getElementById('mcp-mode').disabled)
+  assert.ok((await page.locator('#mcp-mode-hint').textContent()).includes('demo'))
+  await dialogs([1, 1, 1])
+  const beforeMcpFull = requests.length
+  await page.locator('#session-mode').check()
+  await page.locator('#mcp-mode').check()
+  await page.locator('#task-input').fill('调用内置只读演示 MCP 服务查看运行环境摘要')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(requests.length - beforeMcpFull, 2)
+  const firstMcpReq = requests[beforeMcpFull]
+  const secondMcpReq = requests[beforeMcpFull + 1]
+  assert.equal(firstMcpReq.tools.some(t => t.function?.name === 'mcp__demo__runtime_info'), true)
+  const mcpToolMessage = secondMcpReq.messages.at(-1)
+  assert.equal(mcpToolMessage.role, 'tool')
+  assert.equal(mcpToolMessage.tool_call_id, 'call-mcp-demo')
+  const toolEnvelope = JSON.parse(mcpToolMessage.content)
+  assert.equal(toolEnvelope.serverId, 'demo')
+  assert.equal(toolEnvelope.toolName, 'runtime_info')
+  assert.equal(toolEnvelope.namespacedName, 'mcp__demo__runtime_info')
+  assert.equal(toolEnvelope.isError, false)
+  assert.equal(toolEnvelope.truncated, false)
+  const demoRuntimePayload = JSON.parse(toolEnvelope.text)
+  assert.equal(demoRuntimePayload.server, 'demo-readonly')
+  assert.equal(demoRuntimePayload.protocolVersion, '2025-03-26')
+  assert.equal(demoRuntimePayload.readOnlyDemo, true)
+
+  const mcpConfirmations = await application.evaluate(() => globalThis.confirmations)
+  assert.equal(mcpConfirmations.length, 3)
+  for (const confirmation of mcpConfirmations) {
+    assert.equal(confirmation.defaultId, 0)
+    assert.equal(confirmation.cancelId, 0)
+  }
+  assert.ok(mcpConfirmations[0].message.includes(new URL(environment.ASSISTANT_BASE_URL).host))
+  assert.ok(mcpConfirmations[0].detail.includes('mcp__demo__runtime_info'))
+  assert.ok(mcpConfirmations[1].detail.includes('demo') && mcpConfirmations[1].detail.includes('runtime_info'))
+  assert.ok(mcpConfirmations[2].detail.includes('返回字节') && mcpConfirmations[2].detail.includes('截断状态：否'))
+
+  assert.ok((await page.locator('#mcp-result-meta').textContent()).includes('demo/runtime_info（mcp__demo__runtime_info）'))
+  assert.equal(await page.locator('#mcp-result-content').isVisible(), true)
+  assert.ok((await page.locator('#mcp-result-content').textContent()).includes('demo-readonly'))
+  assert.equal(await page.locator('#mcp-result-content *').count(), 0)
+  const mcpTraceSpansText = await page.locator('#trace-spans').textContent()
+  assert.ok(mcpTraceSpansText.includes('tool.mcp_tool'))
+  assert.ok(mcpTraceSpansText.includes('approval.mcp_call'))
+  assert.ok(mcpTraceSpansText.includes('approval.mcp_output'))
+  assert.ok(mcpTraceSpansText.includes('服务 demo'))
+  for (const forbidden of ['demo-readonly', 'tzOffsetMinutes', 'local-test-only']) {
+    assert.equal(mcpTraceSpansText.includes(forbidden), false, `MCP trace UI leaked: ${forbidden}`)
+  }
+  await page.locator('#mcp-heading').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: join(artifacts, 'mcp-ops.png'), fullPage: true, animations: 'disabled' })
+
+  // Cross-turn session redaction for MCP turn
+  scenario = 'text'
+  await dialogs([1])
+  await page.locator('#mcp-mode').uncheck()
+  const beforeMcpFollowup = requests.length
+  await page.locator('#task-input').fill('上一轮外部 MCP 工具返回了什么？')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(requests.length, beforeMcpFollowup + 1)
+  const mcpFollowupPayload = JSON.stringify(requests.at(-1))
+  assert.ok(mcpFollowupPayload.includes('[本轮外部 MCP 工具的参数与输出未保留在跨轮历史中]'))
+  assert.equal(mcpFollowupPayload.includes('demo-readonly'), false)
+  assert.equal(mcpFollowupPayload.includes('tzOffsetMinutes'), false)
+
+  // New task automatically clears MCP panel
+  await page.locator('#inspect').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(await page.locator('#mcp-result-content').isVisible(), false)
+  assert.equal(await page.locator('#mcp-result-meta').textContent(), '暂无外部 MCP 工具结果')
+  await page.locator('#clear-session').click()
+  await page.waitForFunction(() => document.getElementById('session-state').textContent.includes('当前会话：0 轮'))
+  await application.evaluate(() => { delete process.env.ASSISTANT_MCP_DEMO })
+  pass('real Electron MCP demo server executes via 3 native approvals, renders plain-text panel, redacts trace and cross-turn session, clears on new task, and captures mcp-ops.png')
   scenario = 'status'
 
   await application.evaluate(() => { process.env.ASSISTANT_MODEL = 'local-fixture' })

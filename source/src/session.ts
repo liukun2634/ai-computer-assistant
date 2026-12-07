@@ -18,6 +18,8 @@ export const SESSION_LIMITS: Readonly<SessionLimits> = Object.freeze({
 
 export const FILE_TASK_REDACTED_USER_NOTE = '[已脱敏的只读文件任务请求]'
 export const FILE_TASK_REDACTED_ASSISTANT_NOTE = '[本轮文件任务的文件名与正文未保留在跨轮历史中]'
+export const MCP_TASK_REDACTED_USER_NOTE = '[已脱敏的外部 MCP 工具任务请求]'
+export const MCP_TASK_REDACTED_ASSISTANT_NOTE = '[本轮外部 MCP 工具的参数与输出未保留在跨轮历史中]'
 
 export type HistoricalStatusSummary = {
   sampledAt: string
@@ -29,11 +31,12 @@ export type HistoricalStatusSummary = {
 export type SessionTurn = {
   turnId: string
   createdAt: string
-  mode: 'model_chat' | 'model_files'
+  mode: 'model_chat' | 'model_files' | 'model_mcp'
   userText: string
   assistantText: string
   statusSummary?: HistoricalStatusSummary
   fileTaskRedacted?: boolean
+  mcpTaskRedacted?: boolean
 }
 
 export type SessionSnapshot = {
@@ -271,6 +274,14 @@ function formatStatusNote(summary: HistoricalStatusSummary): string {
 }
 
 function formatTurnMessages(turn: SessionTurn): Message[] {
+  if (turn.mcpTaskRedacted || turn.mode === 'model_mcp') {
+    const assistantParts = [MCP_TASK_REDACTED_ASSISTANT_NOTE]
+    if (turn.statusSummary) assistantParts.push(formatStatusNote(turn.statusSummary))
+    return [
+      { role: 'user', content: MCP_TASK_REDACTED_USER_NOTE },
+      { role: 'assistant', content: assistantParts.join('\n') },
+    ]
+  }
   if (turn.fileTaskRedacted || turn.mode === 'model_files') {
     const assistantParts = [FILE_TASK_REDACTED_ASSISTANT_NOTE]
     if (turn.statusSummary) assistantParts.push(formatStatusNote(turn.statusSummary))
@@ -312,16 +323,31 @@ export class SessionStore {
   }
 
   commitTurn(turn: SessionTurn): SessionSnapshot {
-    const redacted = turn.mode === 'model_files' || turn.fileTaskRedacted === true
+    const mcpRedacted = turn.mode === 'model_mcp' || turn.mcpTaskRedacted === true
+    const fileRedacted = !mcpRedacted && (turn.mode === 'model_files' || turn.fileTaskRedacted === true)
     const statusSummary = sanitizeStatusSummary(turn.statusSummary)
+    const mode: SessionTurn['mode'] = turn.mode === 'model_mcp'
+      ? 'model_mcp'
+      : turn.mode === 'model_files'
+        ? 'model_files'
+        : 'model_chat'
     const sanitized: SessionTurn = Object.freeze({
       turnId: String(turn.turnId),
       createdAt: String(turn.createdAt),
-      mode: turn.mode === 'model_files' ? 'model_files' : 'model_chat',
-      userText: redacted ? FILE_TASK_REDACTED_USER_NOTE : String(turn.userText).trim(),
-      assistantText: redacted ? FILE_TASK_REDACTED_ASSISTANT_NOTE : String(turn.assistantText).trim(),
+      mode,
+      userText: mcpRedacted
+        ? MCP_TASK_REDACTED_USER_NOTE
+        : fileRedacted
+          ? FILE_TASK_REDACTED_USER_NOTE
+          : String(turn.userText).trim(),
+      assistantText: mcpRedacted
+        ? MCP_TASK_REDACTED_ASSISTANT_NOTE
+        : fileRedacted
+          ? FILE_TASK_REDACTED_ASSISTANT_NOTE
+          : String(turn.assistantText).trim(),
       ...(statusSummary ? { statusSummary } : {}),
-      ...(redacted ? { fileTaskRedacted: true } : {}),
+      ...(fileRedacted ? { fileTaskRedacted: true } : {}),
+      ...(mcpRedacted ? { mcpTaskRedacted: true } : {}),
     })
 
     if (this.turns.length >= this.limits.maxStoredTurns) {

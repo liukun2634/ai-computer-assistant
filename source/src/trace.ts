@@ -17,7 +17,7 @@ import type {
 export const TRACE_SCHEMA_VERSION = 1 as const
 export const DEFAULT_TRACE_CAPACITY = 20
 
-const ALLOWED_TOOL_NAMES = new Set<TraceToolName>(['get_system_status', 'search_files', 'read_file_excerpt'])
+const ALLOWED_TOOL_NAMES = new Set<TraceToolName>(['get_system_status', 'search_files', 'read_file_excerpt', 'mcp_tool'])
 const ALLOWED_FINISH_REASONS = new Set<TraceFinishReason>(['stop', 'tool_calls', 'refusal', 'other'])
 const ALLOWED_API_MODES = new Set<'chat' | 'responses'>(['chat', 'responses'])
 const ALLOWED_STOP_REASONS = new Set<StopReason>([
@@ -38,9 +38,12 @@ const ALLOWED_SPAN_NAMES = new Set<string>([
   'tool.get_system_status',
   'tool.search_files',
   'tool.read_file_excerpt',
+  'tool.mcp_tool',
   'approval.initial_send',
   'approval.search_output',
   'approval.excerpt_output',
+  'approval.mcp_call',
+  'approval.mcp_output',
   'recovery.parse',
   'recovery.tool',
   'task.terminal',
@@ -88,6 +91,10 @@ export function sanitizeApiMode(value: unknown): 'chat' | 'responses' | undefine
   return typeof value === 'string' && ALLOWED_API_MODES.has(value as 'chat' | 'responses')
     ? (value as 'chat' | 'responses')
     : undefined
+}
+
+export function sanitizeMcpServerId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value) ? value : undefined
 }
 
 export function sanitizeProtocolMeta(raw: TraceProtocolMeta | undefined): TraceProtocolMeta | undefined {
@@ -145,6 +152,8 @@ export function sanitizeSpanMeta(raw: TraceSpanMeta | undefined): TraceSpanMeta 
   const context = sanitizeContextMeta(raw.context)
   if (context !== undefined) meta.context = context
   const apiMode = sanitizeApiMode(raw.apiMode)
+  const mcpServerId = sanitizeMcpServerId(raw.mcpServerId)
+  if (mcpServerId !== undefined) meta.mcpServerId = mcpServerId
   if (apiMode !== undefined) meta.apiMode = apiMode
   if (typeof raw.streamed === 'boolean') meta.streamed = raw.streamed
   const firstChunkMs = nonNegativeInt(raw.firstChunkMs)

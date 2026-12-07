@@ -26,8 +26,9 @@
         <a href="04-trace-eval.html"><span class="nav-number">04</span><span class="nav-text">让每次调用可观测、可回归评测<small class="nav-concept">脱敏 Trace · Token 归因与离线 Eval</small></span></a>
         <a href="05-context-memory.html"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
         <a href="06-protocol-streaming.html" aria-current="page"><span class="nav-number">06</span><span class="nav-text">协议适配与流式响应<small class="nav-concept">Protocol Adapter · 流式组装与取消边界</small></span></a>
+        <a href="07-mcp-and-ops.html"><span class="nav-number">07</span><span class="nav-text">MCP 外部工具与交付运维<small class="nav-concept">MCP Stdio Client · 隔离治理与发布自检</small></span></a>
         <p class="nav-heading">接下来探索</p>
-        <span class="nav-planned">MCP 外部工具与交付运维 <small>待更新</small></span>
+        <span class="nav-planned">桌面打包与按需检索扩展 <small>待更新</small></span>
         <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
       </nav>
     </details>
@@ -534,7 +535,7 @@ export function normalizeTokenUsage(value: unknown): TokenUsage {
             <li><strong>第三章（<code>a7381b8</code>）</strong>：<code>docs/code/chapter-03/**</code>（23 份快照）与 <code>03-file-excerpt.png</code> 由 <code>node source/scripts/snapshot-chapter-03.mjs --check</code> 只读核对哈希。</li>
             <li><strong>第四章（<code>a6727d1</code>）</strong>：<code>docs/code/chapter-04/**</code>（27 份快照）、<code>04-eval-report.json</code> 与 <code>04-trace-eval.png</code> 由 <code>node source/scripts/snapshot-chapter-04.mjs --check</code> 只读核对哈希。</li>
             <li><strong>第五章（<code>a5a7bb4</code>）</strong>：<code>docs/code/chapter-05/**</code>（30 份快照）、<code>05-eval-report.json</code> 与 <code>05-context-memory.png</code> 在修改任何第六章源码前已先冻结，由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 只读核对哈希，绝不再被覆盖。</li>
-            <li><strong>第六章（当前）</strong>：34 份代码快照、<code>06-eval-report.json</code> 与 <code>06-protocol-streaming.png</code> 独立保存在 <code>docs/code/chapter-06/</code> 和 <code>docs/assets/06-protocol-streaming.png</code>，由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 逐字节核对快照与截图并校验报告 JSON 合法性（报告确定性由 <code>node source/scripts/eval-agent.ts --check</code> 独立校验）。</li>
+            <li><strong>第六章（<code>e508eb6</code>）</strong>：34 份代码快照、<code>06-eval-report.json</code> 与 <code>06-protocol-streaming.png</code> 独立保存在 <code>docs/code/chapter-06/</code> 和 <code>docs/assets/06-protocol-streaming.png</code>，现已冻结在基线 <code>e508eb6</code>，由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 只读核对哈希。</li>
           </ul>
         </section>
 
@@ -580,7 +581,7 @@ npm --prefix source start</code></pre>
             <li><a href="code/chapter-06/06-eval-report.json">本章离线 Eval 完整 JSON 报告</a>：查看 15 个确定性场景、双协议与安全流式对照实验及 0 泄露脱敏审计结果。</li>
             <li><a href="code/chapter-06/src/protocol.ts.txt">src/protocol.ts 完整源码快照</a>：对照阅读协议无关内部模型、Chat/Responses 双向映射与 <code>ToolCallStreamAssembler</code> 实现。</li>
           </ul>
-          <p><a href="05-context-memory.html">回到第五章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+          <p>本章源码快照、Eval 报告与截图已冻结在基线 <code>e508eb6</code>，由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 只读核对。<a href="05-context-memory.html">回到第五章</a> · <a href="07-mcp-and-ops.html">继续阅读第七章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>

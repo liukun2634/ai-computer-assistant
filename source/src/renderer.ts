@@ -1,6 +1,6 @@
 import { createIcons, Activity, ArrowUp, Monitor, Square, FolderOpen, Search } from 'lucide'
 import { MAX_INPUT_LENGTH } from './contracts.ts'
-import type { AssistantApi, SystemStatus, TaskResult, TaskTrace, TraceSpanKind, TraceSpanOutcome } from './contracts.ts'
+import type { AssistantApi, McpState, SystemStatus, TaskResult, TaskTrace, TraceSpanKind, TraceSpanOutcome } from './contracts.ts'
 import type { SessionSnapshot } from './session.ts'
 import { STOP_REASON_LABELS } from './trace.ts'
 
@@ -38,6 +38,9 @@ const chooseDirectory = element<HTMLButtonElement>('select-directory')
 const fileQuery = element<HTMLInputElement>('file-query')
 const localSearch = element<HTMLButtonElement>('search-local')
 const fileMode = element<HTMLInputElement>('file-mode')
+const mcpMode = element<HTMLInputElement>('mcp-mode')
+const mcpModeLabel = element('mcp-mode-label')
+const mcpModeHint = element('mcp-mode-hint')
 const sessionMode = element<HTMLInputElement>('session-mode')
 const clearSessionButton = element<HTMLButtonElement>('clear-session')
 const sessionState = element('session-state')
@@ -49,11 +52,27 @@ let clearing = false
 let selected = false
 let selectedUntil = 0
 let selectionTimer: ReturnType<typeof setTimeout> | undefined
+let mcpEnabled = false
+let mcpServerId = ''
 
 createIcons({ icons: { Activity, ArrowUp, Monitor, Square, FolderOpen, Search } })
 
 function renderSession(snapshot: SessionSnapshot): void {
   sessionState.textContent = `当前会话：${snapshot.turnCount} 轮 · 约 ${snapshot.estimatedChars} 字符（仅内存，关窗即清空）`
+}
+
+function renderMcpState(state: McpState): void {
+  mcpEnabled = state.enabled
+  mcpServerId = state.serverId ?? ''
+  if (!mcpEnabled) {
+    mcpMode.checked = false
+    mcpModeHint.textContent = '（需配置 ASSISTANT_MCP_DEMO=true）'
+    mcpModeLabel.title = '需配置 ASSISTANT_MCP_DEMO=true'
+  } else {
+    mcpModeHint.textContent = mcpServerId ? `（演示服务：${mcpServerId}）` : '（演示服务已启用）'
+    mcpModeLabel.title = `内置只读演示 MCP 服务（${mcpServerId || 'demo'}）`
+  }
+  refreshInput()
 }
 
 function clearSelection(): void {
@@ -76,6 +95,7 @@ function refreshInput(): void {
   localSearch.disabled = busy || !selected || !fileQuery.value.trim()
   fileQuery.disabled = busy
   fileMode.disabled = busy
+  mcpMode.disabled = busy || !mcpEnabled
   sessionMode.disabled = busy
   clearSessionButton.disabled = busy
   inspect.disabled = busy
@@ -176,6 +196,7 @@ function renderTrace(trace: TaskTrace): void {
       `${span.durationMs} ms`,
       SPAN_OUTCOME_LABELS[span.outcome],
     ]
+    if (span.meta?.mcpServerId) parts.push(`服务 ${span.meta.mcpServerId}`)
     if (span.kind === 'model' && span.meta?.firstChunkMs !== undefined) parts.push(`首块 ${span.meta.firstChunkMs} ms`)
     if (span.errorCode) parts.push(span.errorCode)
     if (span.meta?.partial) parts.push('部分结果')
@@ -209,6 +230,10 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   element('file-excerpt-meta').textContent = '暂无正文摘录'
   excerptPre.textContent = ''
   excerptPre.hidden = true
+  const mcpPre = element<HTMLPreElement>('mcp-result-content')
+  element('mcp-result-meta').textContent = '暂无外部 MCP 工具结果'
+  mcpPre.textContent = ''
+  mcpPre.hidden = true
   element('file-results').replaceChildren()
   element('file-result-state').textContent = files ? '查找中' : '暂无文件查找结果'
   if (files) {
@@ -219,13 +244,14 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   refreshInput()
   try {
     const useSession = sessionMode.checked
+    const useMcp = mode === 'model' && !files && mcpMode.checked && mcpEnabled
     const result: TaskResult = direct
       ? await window.assistant.inspectSystem(taskId)
       : mode === 'local'
         ? await window.assistant.searchFiles({ taskId, query: text })
         : files
           ? await window.assistant.runFiles({ taskId, text, useSession })
-          : await window.assistant.run({ taskId, text, useSession })
+          : await window.assistant.run({ taskId, text, useSession, ...(useMcp ? { useMcp: true } : {}) })
     if (result.taskId !== activeTask) throw new Error('Task mismatch')
     if (result.state === 'completed') {
       if (streamingBubble && streamingBubble.taskId === taskId) {
@@ -244,6 +270,16 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
     if (result.trace) renderTrace(result.trace)
     if (result.snapshot) showSnapshot(result.snapshot, direct)
     else element('sample-source').textContent = '本次任务未采集，数值如有显示则为上次结果'
+    if (result.mcp) {
+      const mcp = result.mcp
+      const truncation = mcp.truncated ? ' · 已截断（8 KiB 上限）' : ' · 完整输出'
+      const errorFlag = mcp.isError ? ' · 工具报错' : ''
+      element('mcp-result-meta').textContent = `${mcp.serverId}/${mcp.toolName}（${mcp.namespacedName}）· ${mcp.byteLength} 字节${truncation}${errorFlag}`
+      mcpPre.textContent = mcp.text
+      mcpPre.hidden = false
+    } else if (useMcp) {
+      element('mcp-result-meta').textContent = '本次未调用外部 MCP 工具'
+    }
     if (files) {
       element('file-result-state').textContent = result.search ? `${result.search.paths.length} 条结果 · 扫描 ${result.search.scannedEntries} 项${result.search.partial ? ` · 不完整：${result.search.reasons.join(', ')}` : ' · 完整'}${result.search.ioErrors ? ` · I/O 错误 ${result.search.ioErrors}` : ''}` : '本轮未完成文件查找'
       for (const path of result.search?.paths ?? []) {
@@ -297,7 +333,14 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
 element<HTMLFormElement>('composer').addEventListener('submit', event => { event.preventDefault(); void execute('model') })
 element<HTMLFormElement>('file-search-form').addEventListener('submit', event => { event.preventDefault(); void execute('local') })
 fileQuery.addEventListener('input', refreshInput)
-fileMode.addEventListener('change', refreshInput)
+fileMode.addEventListener('change', () => {
+  if (fileMode.checked) mcpMode.checked = false
+  refreshInput()
+})
+mcpMode.addEventListener('change', () => {
+  if (mcpMode.checked) fileMode.checked = false
+  refreshInput()
+})
 chooseDirectory.addEventListener('click', async () => {
   if (activeTask || choosing || clearing) return
   choosing = true
@@ -333,6 +376,10 @@ clearSessionButton.addEventListener('click', async () => {
     const excerptPre = element<HTMLPreElement>('file-excerpt-content')
     excerptPre.textContent = ''
     excerptPre.hidden = true
+    element('mcp-result-meta').textContent = '暂无外部 MCP 工具结果'
+    const mcpPre = element<HTMLPreElement>('mcp-result-content')
+    mcpPre.textContent = ''
+    mcpPre.hidden = true
     const traceStatus = element('trace-status')
     traceStatus.textContent = '暂无观测记录'
     delete traceStatus.dataset.stopReason
@@ -383,3 +430,4 @@ const unsubscribe = window.assistant.onEvent(event => {
 window.addEventListener('beforeunload', unsubscribe, { once: true })
 refreshInput()
 void window.assistant.getSessionState().then(renderSession).catch(() => {})
+void window.assistant.getMcpState().then(renderMcpState).catch(() => renderMcpState({ enabled: false }))

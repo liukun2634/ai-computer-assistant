@@ -8,6 +8,19 @@ export const SEARCH_CHANNEL = 'assistant:search'
 export const FILE_RUN_CHANNEL = 'assistant:run-files'
 export const CLEAR_SESSION_CHANNEL = 'assistant:clear-session'
 export const SESSION_STATE_CHANNEL = 'assistant:session-state'
+export const MCP_STATE_CHANNEL = 'assistant:mcp-state'
+
+export type McpState = { enabled: boolean; serverId?: string }
+
+export type McpOutputSummary = {
+  serverId: string
+  toolName: string
+  namespacedName: string
+  byteLength: number
+  truncated: boolean
+  isError: boolean
+  text: string
+}
 
 export type SystemStatus = {
   sampledAt: string
@@ -44,9 +57,9 @@ export type TokenUsage =
 
 export type TraceSpanKind = 'model' | 'tool' | 'approval' | 'recovery' | 'terminal'
 export type TraceSpanOutcome = 'ok' | 'recoverable_error' | 'declined' | 'error' | 'cancelled'
-export type TraceToolName = 'get_system_status' | 'search_files' | 'read_file_excerpt'
+export type TraceToolName = 'get_system_status' | 'search_files' | 'read_file_excerpt' | 'mcp_tool'
 export type TraceFinishReason = 'stop' | 'tool_calls' | 'refusal' | 'other'
-export type TaskMode = 'status_direct' | 'local_search' | 'model_chat' | 'model_files'
+export type TaskMode = 'status_direct' | 'local_search' | 'model_chat' | 'model_files' | 'model_mcp'
 
 export type TraceContextMeta = {
   includedTurns: number
@@ -71,6 +84,7 @@ export type TraceSpanMeta = {
   apiMode?: 'chat' | 'responses'
   streamed?: boolean
   firstChunkMs?: number
+  mcpServerId?: string
 }
 
 export type TraceSpan = {
@@ -113,7 +127,7 @@ export type TaskTrace = {
   spans: readonly TraceSpan[]
 }
 
-export type TaskRequest = { taskId: string; text: string; useSession?: boolean }
+export type TaskRequest = { taskId: string; text: string; useSession?: boolean; useMcp?: boolean }
 export type SearchRequest = { taskId: string; query: string }
 export type DirectorySelection = { selected: false } | { selected: true; expiresAt: number }
 export type TaskResult = {
@@ -126,6 +140,7 @@ export type TaskResult = {
   snapshot?: SystemStatus
   search?: import('./file-search.ts').SearchResult
   excerpt?: import('./file-excerpt.ts').FileExcerpt
+  mcp?: McpOutputSummary
 }
 
 export type AssistantApi = {
@@ -136,6 +151,7 @@ export type AssistantApi = {
   runFiles(request: TaskRequest): Promise<TaskResult>
   clearSession(): Promise<import('./session.ts').SessionSnapshot>
   getSessionState(): Promise<import('./session.ts').SessionSnapshot>
+  getMcpState(): Promise<McpState>
   cancel(taskId: string): Promise<void>
   onEvent(listener: (event: TaskEvent) => void): () => void
 }
@@ -167,13 +183,15 @@ export function parseTaskId(value: unknown): string {
   return value
 }
 
+const ALLOWED_TASK_REQUEST_KEYS = new Set(['taskId', 'text', 'useSession', 'useMcp'])
+
 export function parseTaskRequest(value: unknown): TaskRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TaskError('任务请求必须是对象。')
   }
   const request = value as Record<string, unknown>
-  const keys = Object.keys(request).sort().join(',')
-  if (keys !== 'taskId,text' && keys !== 'taskId,text,useSession') {
+  const keys = Object.keys(request)
+  if (!('taskId' in request) || !('text' in request) || keys.some(key => !ALLOWED_TASK_REQUEST_KEYS.has(key))) {
     throw new TaskError('任务请求包含不支持的字段。')
   }
   const taskId = parseTaskId(request.taskId)
@@ -182,11 +200,24 @@ export function parseTaskRequest(value: unknown): TaskRequest {
   if (!text || text.length > MAX_INPUT_LENGTH) {
     throw new TaskError('请输入 1 到 4000 个字符。')
   }
+  let useSession: boolean | undefined
   if ('useSession' in request) {
     if (typeof request.useSession !== 'boolean') {
       throw new TaskError('多轮会话参数必须是布尔值。')
     }
-    return { taskId, text, useSession: request.useSession }
+    useSession = request.useSession
   }
-  return { taskId, text }
+  let useMcp: boolean | undefined
+  if ('useMcp' in request) {
+    if (typeof request.useMcp !== 'boolean') {
+      throw new TaskError('外部 MCP 工具参数必须是布尔值。')
+    }
+    useMcp = request.useMcp
+  }
+  return {
+    taskId,
+    text,
+    ...(useSession !== undefined ? { useSession } : {}),
+    ...(useMcp !== undefined ? { useMcp } : {}),
+  }
 }

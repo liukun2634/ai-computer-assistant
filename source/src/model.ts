@@ -13,6 +13,7 @@ import {
   toResponsesTools,
 } from './protocol.ts'
 import type { ApiMode, ConversationMessage, Message, ToolCall, ToolDefinition } from './protocol.ts'
+import { validateNamespacedMcpToolName } from './mcp-client.ts'
 import { modelTools } from './tools.ts'
 import { normalizeTokenUsage } from './trace.ts'
 
@@ -420,7 +421,11 @@ async function runResponsesStreaming(
   })
 }
 
-export function createModel(config: ModelConfig, fileSearch = false): ModelClient {
+export function createModel(
+  config: ModelConfig,
+  fileSearch = false,
+  extraTools: readonly ToolDefinition[] = [],
+): ModelClient {
   if (!config.model?.trim()) throw new TaskError('尚未配置运行模型。可以先使用“状态采集”检查只读工具。', 'config_error')
   const apiMode = parseApiMode(config.apiMode)
   const stream = parseStreamFlag(config.stream)
@@ -428,7 +433,28 @@ export function createModel(config: ModelConfig, fileSearch = false): ModelClien
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
   if (!local && !config.apiKey) throw new TaskError('尚未配置模型服务凭据。', 'config_error')
   const model = config.model.trim()
-  const tools = modelTools(fileSearch)
+  const tools: ToolDefinition[] = [...modelTools(fileSearch)]
+  const seenToolNames = new Set(tools.map(tool => tool.name))
+  for (const extra of extraTools) {
+    validateNamespacedMcpToolName(extra.name)
+    if (seenToolNames.has(extra.name)) {
+      throw new TaskError(`存在重复的工具名称：${extra.name}。`, 'config_error')
+    }
+    if (
+      !extra.parameters
+      || typeof extra.parameters !== 'object'
+      || Array.isArray(extra.parameters)
+      || extra.parameters.type !== 'object'
+    ) {
+      throw new TaskError(`外部 MCP 工具 ${extra.name} 参数 schema 无效。`, 'config_error')
+    }
+    seenToolNames.add(extra.name)
+    tools.push({
+      name: extra.name,
+      description: extra.description,
+      parameters: structuredClone(extra.parameters),
+    })
+  }
   const client = new OpenAI({
     apiKey: config.apiKey || 'local-model',
     baseURL: endpoint.href,
@@ -450,6 +476,10 @@ export function createModel(config: ModelConfig, fileSearch = false): ModelClien
   }
 }
 
-export function createChatModel(config: ModelConfig, fileSearch = false): ModelClient {
-  return createModel(config, fileSearch)
+export function createChatModel(
+  config: ModelConfig,
+  fileSearch = false,
+  extraTools: readonly ToolDefinition[] = [],
+): ModelClient {
+  return createModel(config, fileSearch, extraTools)
 }

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { _electron as electron } from 'playwright'
 
 const require = createRequire(import.meta.url)
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const repoRoot = resolve(source, '..')
 const docs = resolve(source, '../docs')
 const artifacts = join(source, 'test-results')
 mkdirSync(artifacts, { recursive: true })
@@ -25,7 +26,7 @@ try {
   const page = await created
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  for (const name of ['index.html', '01-computer-status.html', '02-file-search.html', '03-file-excerpt.html', '04-trace-eval.html', '05-context-memory.html', '06-protocol-streaming.html']) {
+  for (const name of ['index.html', '01-computer-status.html', '02-file-search.html', '03-file-excerpt.html', '04-trace-eval.html', '05-context-memory.html', '06-protocol-streaming.html', '07-mcp-and-ops.html']) {
     assert.ok(existsSync(join(docs, name)), `Missing static page: ${name}`)
     const url = pathToFileURL(join(docs, name)).href
     await page.goto(url)
@@ -41,23 +42,26 @@ try {
       const target = new URL(link)
       if (target.protocol !== 'file:') continue
       const path = fileURLToPath(target)
-      assert.ok(path.startsWith(resolve(source, '..')), 'Local link escaped repository')
+      const rel = relative(repoRoot, path)
+      assert.ok(rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel), 'Local link escaped repository')
       assert.ok(existsSync(path), `Broken local link in ${name}: ${target.pathname.split('/').at(-1)}`)
       if (target.hash && path === join(docs, name)) assert.equal(await page.locator(`[id=${JSON.stringify(decodeURIComponent(target.hash.slice(1)))}]`).count(), 1)
     }
     assert.ok(audit.sections.every(section => audit.toc.includes(section)), `Incomplete TOC: ${name}`)
     for (const snippet of audit.snippets) {
-      const chapterDir = name.startsWith('06-')
-        ? ['chapter-06']
-        : name.startsWith('05-')
-          ? ['chapter-05']
-          : name.startsWith('04-')
-            ? ['chapter-04']
-            : name.startsWith('03-')
-              ? ['chapter-03']
-              : name.startsWith('02-')
-                ? ['chapter-02']
-                : []
+      const chapterDir = name.startsWith('07-')
+        ? ['chapter-07']
+        : name.startsWith('06-')
+          ? ['chapter-06']
+          : name.startsWith('05-')
+            ? ['chapter-05']
+            : name.startsWith('04-')
+              ? ['chapter-04']
+              : name.startsWith('03-')
+                ? ['chapter-03']
+                : name.startsWith('02-')
+                  ? ['chapter-02']
+                  : []
       const snapshot = snippet.file.endsWith('.json')
         ? join(docs, 'code', ...chapterDir, snippet.file)
         : join(docs, 'code', ...chapterDir, `${snippet.file}.txt`)
@@ -81,7 +85,7 @@ try {
         assert.ok(await image.evaluate(async element => { await element.decode(); return element.complete && element.naturalWidth > 0 }))
         assert.ok(await image.isVisible())
       }
-      if (name.startsWith('02-') || name.startsWith('03-') || name.startsWith('04-') || name.startsWith('05-') || name.startsWith('06-')) {
+      if (name.startsWith('02-') || name.startsWith('03-') || name.startsWith('04-') || name.startsWith('05-') || name.startsWith('06-') || name.startsWith('07-')) {
         await page.locator('h1').scrollIntoViewIfNeeded()
         await page.screenshot({ path: join(artifacts, `chapter-${name.slice(0, 2)}-${width}.png`) })
       }

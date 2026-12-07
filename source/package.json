@@ -13,7 +13,8 @@
     "build": "node build.mjs",
     "start": "npm run build && electron .",
     "test:desktop": "npm run build && node tests/desktop.mjs",
-    "check:system": "node scripts/check-system.ts"
+    "check:system": "node scripts/check-system.ts",
+    "check:preflight": "node scripts/preflight-check.mjs"
   },
   "dependencies": {
     "lucide": "1.68.0",

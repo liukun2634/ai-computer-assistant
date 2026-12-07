@@ -62,7 +62,7 @@ export type McpCallConfirmPayload = {
 const SERVER_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/
 const RAW_TOOL_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/
 const NAMESPACED_TOOL_PATTERN = /^mcp__([a-z][a-z0-9_-]{0,31})__([a-zA-Z][a-zA-Z0-9_-]{0,63})$/
-const BUILTIN_TOOL_NAMES = new Set(['get_system_status', 'search_files', 'read_file_excerpt'])
+const BUILTIN_TOOL_NAMES = new Set(['get_system_status', 'search_files', 'read_file_excerpt', 'search_file_content'])
 const ALLOWED_ENV_NAMES_UPPER = new Set([
   'PATH',
   'PATHEXT',

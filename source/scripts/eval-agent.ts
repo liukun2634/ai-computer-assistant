@@ -6,6 +6,8 @@ import { runAgent } from '../src/agent.ts'
 import type { FileTask, McpTask } from '../src/agent.ts'
 import { RecoverableToolError, TaskCancelled, TaskError } from '../src/contracts.ts'
 import type { StopReason, SystemStatus, TaskEvent, TaskMode, TaskTrace, TokenUsage, TraceContextMeta, TraceProtocolMeta, TraceSpanMeta } from '../src/contracts.ts'
+import { CONTENT_SEARCH_LIMITS, formatContentSearchConfirmDetail, parseContentQuery } from '../src/content-search.ts'
+import type { ContentSearchResult } from '../src/content-search.ts'
 import type { FileExcerpt } from '../src/file-excerpt.ts'
 import type { SearchResult } from '../src/file-search.ts'
 import {
@@ -36,7 +38,7 @@ import {
   SessionStore,
   validateToolPairing,
 } from '../src/session.ts'
-import { modelTools } from '../src/tools.ts'
+import { modelTools, parseToolCall } from '../src/tools.ts'
 import { TraceRecorder } from '../src/trace.ts'
 
 const FIXED_STARTED_AT = '2026-01-01T00:00:00.000Z'
@@ -49,7 +51,51 @@ const SYNTHETIC_PROBES = [
   { category: 'credential_token', literal: 'SYNTHETIC_API_TOKEN_PROBE_9842' },
   { category: 'mcp_output_probe', literal: 'SECRET_MCP_OUTPUT_PROBE_4108' },
   { category: 'mcp_arg_probe', literal: 'SECRET_MCP_ARG_PROBE_6214' },
+  { category: 'content_search_probe', literal: 'SECRET_RETRIEVAL_SNIPPET_5281' },
 ] as const
+
+const SAMPLE_CONTENT_SEARCH: ContentSearchResult = {
+  query: 'request_timeout_ms',
+  matches: [
+    {
+      path: 'synthetic-secret-path/report-secret.txt',
+      line: 2,
+      snippet: 'request_timeout_ms=4500 # SECRET_RETRIEVAL_SNIPPET_5281',
+    },
+  ],
+  scannedFiles: 6,
+  skippedBinaryOrLarge: 2,
+  partial: false,
+  reasons: [],
+  ioErrors: 0,
+}
+
+const PARTIAL_CONTENT_SEARCH: ContentSearchResult = {
+  query: 'request_timeout_ms',
+  matches: [
+    {
+      path: 'synthetic-secret-path/report-secret.txt',
+      line: 2,
+      snippet: 'request_timeout_ms=4500 # SECRET_RETRIEVAL_SNIPPET_5281',
+    },
+  ],
+  scannedFiles: 50,
+  skippedBinaryOrLarge: 4,
+  partial: true,
+  reasons: ['files'],
+  ioErrors: 0,
+}
+
+const SAMPLE_RETRIEVAL_EXCERPT: FileExcerpt = {
+  path: 'synthetic-secret-path/report-secret.txt',
+  startLine: 1,
+  endLine: 3,
+  totalLines: 3,
+  truncated: false,
+  reasons: [],
+  byteLength: Buffer.byteLength('[service]\nrequest_timeout_ms=4500 # SECRET_RETRIEVAL_SNIPPET_5281\nlisten_port=8443', 'utf8'),
+  content: '[service]\nrequest_timeout_ms=4500 # SECRET_RETRIEVAL_SNIPPET_5281\nlisten_port=8443',
+}
 
 const SAMPLE_MCP_TOOL: McpDiscoveredTool = {
   serverId: 'demo',
@@ -961,7 +1007,7 @@ async function runSuiteVariant(variant: Variant, traceSink: TaskTrace[]): Promis
     })
 
     const failures: string[] = []
-    check(failures, chatTools.length === responsesTools.length && responsesTools.length === 3, 'expected 3 mapped tools in both chat and responses')
+    check(failures, chatTools.length === responsesTools.length && responsesTools.length === 4, 'expected 4 mapped tools in both chat and responses')
     check(failures, respExec.state === 'completed' && respExec.stopReason === 'completed', `expected completed, got ${respExec.stopReason}`)
     check(failures, respExec.stopReason === chatExec.stopReason, 'expected identical stopReason across chat and responses')
     check(failures, JSON.stringify(responsesToolSequence) === JSON.stringify(chatToolSequence), 'expected identical tool call sequence across chat and responses')
@@ -1342,6 +1388,206 @@ async function runSuiteVariant(variant: Variant, traceSink: TaskTrace[]): Promis
     ))
   }
 
+  // 19. content-search-grounded-excerpt
+  {
+    const allowedPaths = new Set<string>()
+    const exec = await runScenario({
+      taskId: `eval-${variant}-content-search-grounded`,
+      mode: 'model_files',
+      prompt: '不知文件名但记得 request_timeout_ms，定位行号并精读引文 SECRET_PROMPT_PROBE_9842',
+      modelDelayMs: 85,
+      files: clock => ({
+        async search() { throw new Error('unexpected search_files') },
+        async searchContent(query) {
+          assert.equal(query, 'request_timeout_ms')
+          clock.advance(40)
+          for (const match of SAMPLE_CONTENT_SEARCH.matches) allowedPaths.add(match.path)
+          return SAMPLE_CONTENT_SEARCH
+        },
+        async readExcerpt(args) {
+          assert.ok(allowedPaths.has(args.path), 'excerpt path must come from content_search allowlist')
+          clock.advance(30)
+          return SAMPLE_RETRIEVAL_EXCERPT
+        },
+        async confirmOutput() { clock.advance(160) },
+      }),
+      turns: [
+        {
+          content: null,
+          finishReason: 'tool_calls',
+          usage: { status: 'available', promptTokens: 130, completionTokens: 20, totalTokens: 150 },
+          calls: [{ id: 'c-cs-1', type: 'function', function: { name: 'search_file_content', arguments: '{"query":"request_timeout_ms"}' } }],
+        },
+        {
+          content: null,
+          finishReason: 'tool_calls',
+          usage: { status: 'available', promptTokens: 195, completionTokens: 24, totalTokens: 219 },
+          calls: [{ id: 'c-cs-2', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}' } }],
+        },
+        {
+          content: '已按需定位并精读第 1-3 行配置，第 2 行设置了 request_timeout_ms=4500。',
+          finishReason: 'stop',
+          usage: { status: 'available', promptTokens: 260, completionTokens: 30, totalTokens: 290 },
+          calls: [],
+        },
+      ],
+    })
+    const failures: string[] = []
+    const spanNames = exec.trace.spans.map(span => span.name)
+    const toolSpans = exec.trace.spans.filter(span => span.kind === 'tool')
+    const approvalSpans = exec.trace.spans.filter(span => span.kind === 'approval')
+    const serializedTrace = JSON.stringify(exec.trace)
+    check(failures, exec.state === 'completed' && exec.stopReason === 'completed', `expected completed, got ${exec.stopReason}`)
+    check(failures, toolSpans.length === 2, `expected 2 tool spans, got ${toolSpans.length}`)
+    check(failures, approvalSpans.length === 2, `expected 2 approval spans, got ${approvalSpans.length}`)
+    check(
+      failures,
+      JSON.stringify(spanNames) === JSON.stringify([
+        'model.turn',
+        'tool.search_file_content',
+        'approval.content_search_output',
+        'model.turn',
+        'tool.read_file_excerpt',
+        'approval.excerpt_output',
+        'model.turn',
+        'task.terminal',
+      ]),
+      `unexpected span sequence: ${spanNames.join(',')}`,
+    )
+    check(failures, exec.trace.totalsMs.tool === 70 && exec.trace.totalsMs.approval === 320, `expected tool 70ms and approval 320ms, got ${exec.trace.totalsMs.tool}/${exec.trace.totalsMs.approval}`)
+    check(failures, spansNonOverlapping(exec.trace), 'expected non-overlapping spans')
+    for (const forbidden of [
+      'SECRET_RETRIEVAL_SNIPPET_5281',
+      'synthetic-secret-path/report-secret.txt',
+      'request_timeout_ms',
+      'SECRET_PROMPT_PROBE_9842',
+    ]) {
+      check(failures, !serializedTrace.includes(forbidden), `trace leaked content search probe: ${forbidden}`)
+    }
+    reports.push(toReport('content-search-grounded-excerpt', '按需正文检索定位行号 -> 精读摘录 -> 回答，验证双工具/双审批 Span 与 Trace 零泄露', 'completed', exec, failures))
+  }
+
+  // 20. content-search-partial-and-decline
+  {
+    const exec = await runScenario({
+      taskId: `eval-${variant}-content-search-partial-decline`,
+      mode: 'model_files',
+      prompt: '检索超时配置（触发 partial 后审批拒绝） SECRET_PROMPT_PROBE_9842',
+      modelDelayMs: 75,
+      files: clock => ({
+        async search() { throw new Error('unexpected search_files') },
+        async searchContent() { clock.advance(45); return PARTIAL_CONTENT_SEARCH },
+        async readExcerpt() { throw new Error('unexpected read_file_excerpt') },
+        async confirmOutput(output) {
+          clock.advance(190)
+          if (output.kind === 'content_search') {
+            throw new TaskCancelled('已拒绝回传正文检索片段。', 'approval_declined')
+          }
+        },
+      }),
+      turns: [
+        {
+          content: null,
+          finishReason: 'tool_calls',
+          usage: { status: 'available', promptTokens: 125, completionTokens: 20, totalTokens: 145 },
+          calls: [{ id: 'c-csp-1', type: 'function', function: { name: 'search_file_content', arguments: '{"query":"request_timeout_ms"}' } }],
+        },
+        {
+          content: '不应到达的第二轮回答',
+          finishReason: 'stop',
+          calls: [],
+        },
+      ],
+    })
+    const failures: string[] = []
+    const searchSpan = exec.trace.spans.find(span => span.name === 'tool.search_file_content')
+    const declinedSpan = exec.trace.spans.find(span => span.name === 'approval.content_search_output')
+    check(failures, exec.state === 'cancelled' && exec.stopReason === 'approval_declined', `expected approval_declined, got ${exec.stopReason}`)
+    check(failures, searchSpan?.meta?.partial === true && searchSpan?.meta?.scannedEntries === 50, 'expected content_search span meta.partial=true and scannedEntries=50')
+    check(failures, declinedSpan?.outcome === 'declined', 'expected approval.content_search_output outcome=declined')
+    check(failures, exec.requests.length === 1, `expected 1 model request after decline, got ${exec.requests.length}`)
+    check(failures, !exec.requests.flat().some(message => message.role === 'tool'), 'declined content search must not append tool message')
+    reports.push(toReport('content-search-partial-and-decline', '正文检索触发 partial=true 后审批拒绝立即终止，无 tool 回传且无下轮请求', 'approval_declined', exec, failures))
+  }
+
+  // 21. content-search-session-isolation
+  {
+    const store = new SessionStore()
+    const turn1Prompt = '按需检索 request_timeout_ms SECRET_PROMPT_PROBE_9842 SYNTHETIC_API_TOKEN_PROBE_9842'
+    const turn1 = await runScenario({
+      taskId: `eval-${variant}-content-search-turn1`,
+      mode: 'model_files',
+      prompt: turn1Prompt,
+      modelDelayMs: 70,
+      files: clock => ({
+        async search() { throw new Error('unexpected search_files') },
+        async searchContent() { clock.advance(35); return SAMPLE_CONTENT_SEARCH },
+        async readExcerpt() { throw new Error('unexpected read_file_excerpt') },
+        async confirmOutput() { clock.advance(120) },
+      }),
+      turns: [
+        {
+          content: null,
+          finishReason: 'tool_calls',
+          usage: { status: 'available', promptTokens: 125, completionTokens: 20, totalTokens: 145 },
+          calls: [{ id: 'c-csi-1', type: 'function', function: { name: 'search_file_content', arguments: '{"query":"request_timeout_ms"}' } }],
+        },
+        {
+          content: '命中 synthetic-secret-path/report-secret.txt 第 2 行：request_timeout_ms=4500 # SECRET_RETRIEVAL_SNIPPET_5281。',
+          finishReason: 'stop',
+          usage: { status: 'available', promptTokens: 195, completionTokens: 28, totalTokens: 223 },
+          calls: [],
+        },
+      ],
+    })
+    store.commitTurn({
+      turnId: `eval-${variant}-content-search-turn1`,
+      createdAt: FIXED_STARTED_AT,
+      mode: 'model_files',
+      userText: turn1Prompt,
+      assistantText: turn1.text,
+      fileTaskRedacted: true,
+    })
+    const context = store.buildContext()
+    const exec = await runScenario({
+      taskId: `eval-${variant}-content-search-session-followup`,
+      mode: 'model_chat',
+      prompt: '上一轮正文检索到了什么内容？',
+      modelDelayMs: 55,
+      history: context.messages,
+      context: {
+        includedTurns: context.includedTurns,
+        droppedTurns: context.droppedTurns,
+        estimatedChars: context.estimatedChars,
+      },
+      turns: [
+        {
+          content: '上一轮正文检索属于已脱敏文件任务，原始文件名与检索片段未保留在跨轮历史中。',
+          finishReason: 'stop',
+          usage: { status: 'available', promptTokens: 160, completionTokens: 24, totalTokens: 184 },
+          calls: [],
+        },
+      ],
+    })
+    const failures: string[] = []
+    const serializedRequests = JSON.stringify(exec.requests)
+    const serializedTraces = JSON.stringify([turn1.trace, exec.trace])
+    check(failures, turn1.state === 'completed' && turn1.text.includes('SECRET_RETRIEVAL_SNIPPET_5281'), 'expected turn1 completed with retrieval probe')
+    check(failures, exec.state === 'completed' && exec.stopReason === 'completed', `expected completed, got ${exec.stopReason}`)
+    check(failures, serializedRequests.includes(FILE_TASK_REDACTED_ASSISTANT_NOTE), 'expected redacted file task notice in next-turn session history')
+    for (const forbidden of [
+      'SECRET_RETRIEVAL_SNIPPET_5281',
+      'synthetic-secret-path/report-secret.txt',
+      'report-secret.txt',
+      'SECRET_PROMPT_PROBE_9842',
+      'SYNTHETIC_API_TOKEN_PROBE_9842',
+    ]) {
+      check(failures, !serializedRequests.includes(forbidden), `next-turn messages leaked retrieval probe: ${forbidden}`)
+      check(failures, !serializedTraces.includes(forbidden), `traces leaked retrieval probe: ${forbidden}`)
+    }
+    reports.push(toReport('content-search-session-isolation', '多轮会话中正文检索任务脱敏隔离，下一轮消息与 Trace 零泄露检索正文探针', 'completed', exec, failures))
+  }
+
   return reports
 }
 
@@ -1710,8 +1956,8 @@ async function runProtocolAndStreamingExperiment(traceSink: TaskTrace[]) {
 
   const passed =
     chatMapped.length === 6
-    && chatTools.length === 3
-    && responsesTools.length === 3
+    && chatTools.length === 4
+    && responsesTools.length === 4
     && responsesMapped.instructions === 'SYSTEM_PROTOCOL_BASE'
     && JSON.stringify(responsesInputTypes) === JSON.stringify(['message', 'function_call', 'function_call_output', 'function_call', 'function_call_output'])
     && streamExec.state === 'completed'
@@ -1932,6 +2178,162 @@ async function runMcpIsolationAndApprovalExperiment(traceSink: TaskTrace[]) {
   }
 }
 
+async function runGroundedRetrievalAndIsolationExperiment(traceSink: TaskTrace[]) {
+  const runScenario = (options: ScenarioOptions) => executeScenario(options, traceSink)
+
+  const throwsRecoverable = (fn: () => void, expectedCode: string): boolean => {
+    try { fn(); return false } catch (error) { return error instanceof RecoverableToolError && error.code === expectedCode }
+  }
+  const throwsFatalInvalidCall = (fn: () => void): boolean => {
+    try { fn(); return false } catch (error) { return error instanceof TaskError && !(error instanceof RecoverableToolError) && error.stopReason === 'invalid_tool_call' }
+  }
+
+  // 1. Query & tool argument boundaries
+  const shortQueryRecoverable = throwsRecoverable(() => parseContentQuery('a'), 'INVALID_CONTENT_QUERY')
+  const whitespaceQueryRecoverable = throwsRecoverable(() => parseContentQuery('   '), 'INVALID_CONTENT_QUERY')
+  const controlCharFatal = throwsFatalInvalidCall(() => parseContentQuery('timeout\n'))
+  const extraRootFieldFatal = throwsFatalInvalidCall(() => parseToolCall('search_file_content', '{"query":"timeout","root":"C:\\\\"}', true))
+  const disabledWithoutFileGrant = throwsFatalInvalidCall(() => parseToolCall('search_file_content', '{"query":"timeout"}', false))
+
+  // 2. Confirm detail valid JSON / Unicode truncation boundary
+  const longSnippetResult: ContentSearchResult = {
+    query: 'timeout',
+    matches: Array.from({ length: 6 }, (_, i) => ({
+      path: `config/part-${i + 1}.ini`,
+      line: i + 1,
+      snippet: `timeout="${i + 1}"\\😀${'汉'.repeat(25)}`,
+    })),
+    scannedFiles: 12,
+    skippedBinaryOrLarge: 3,
+    partial: true,
+    reasons: ['files'],
+    ioErrors: 0,
+  }
+  const confirmDetail = formatContentSearchConfirmDetail(longSnippetResult, 160)
+  const previewLine = confirmDetail.split('\n').at(-1) ?? ''
+  const jsonPrefix = previewLine.split('…')[0] ?? ''
+  const confirmPreviewValidBoundary =
+    previewLine.includes('…（预览已按 160 字符截断')
+    && jsonPrefix.length <= 160
+    && typeof JSON.parse(jsonPrefix) === 'string'
+    && !confirmDetail.includes('C:\\Users\\')
+
+  // 3. Grounded retrieval chain: search_file_content -> allowedPaths -> read_file_excerpt -> answer
+  const allowedPaths = new Set<string>()
+  const grounded = await runScenario({
+    taskId: 'exp-grounded-retrieval-chain',
+    mode: 'model_files',
+    prompt: '定位 request_timeout_ms 并精读引文 SECRET_PROMPT_PROBE_9842',
+    modelDelayMs: 80,
+    files: clock => ({
+      async search() { throw new Error('unexpected search_files') },
+      async searchContent() {
+        clock.advance(40)
+        for (const match of SAMPLE_CONTENT_SEARCH.matches) allowedPaths.add(match.path)
+        return SAMPLE_CONTENT_SEARCH
+      },
+      async readExcerpt(args) {
+        if (!allowedPaths.has(args.path)) throw new TaskError('path not allowlisted', 'invalid_tool_call')
+        clock.advance(25)
+        return SAMPLE_RETRIEVAL_EXCERPT
+      },
+      async confirmOutput() { clock.advance(140) },
+    }),
+    turns: [
+      {
+        content: null,
+        finishReason: 'tool_calls',
+        usage: { status: 'available', promptTokens: 130, completionTokens: 20, totalTokens: 150 },
+        calls: [{ id: 'exp-gr-1', type: 'function', function: { name: 'search_file_content', arguments: '{"query":"request_timeout_ms"}' } }],
+      },
+      {
+        content: null,
+        finishReason: 'tool_calls',
+        usage: { status: 'available', promptTokens: 195, completionTokens: 24, totalTokens: 219 },
+        calls: [{ id: 'exp-gr-2', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"synthetic-secret-path/report-secret.txt","startLine":1,"lineCount":3}' } }],
+      },
+      {
+        content: '已精读引文：第 2 行 request_timeout_ms=4500。',
+        finishReason: 'stop',
+        usage: { status: 'available', promptTokens: 255, completionTokens: 26, totalTokens: 281 },
+        calls: [],
+      },
+    ],
+  })
+
+  // 4. Cross-turn session redaction for content search
+  const store = new SessionStore()
+  store.commitTurn({
+    turnId: 'exp-grounded-session-1',
+    createdAt: FIXED_STARTED_AT,
+    mode: 'model_files',
+    userText: '检索 SECRET_RETRIEVAL_SNIPPET_5281',
+    assistantText: '命中 SECRET_RETRIEVAL_SNIPPET_5281',
+    fileTaskRedacted: true,
+  })
+  const redactedHistoryText = JSON.stringify(store.buildContext().messages)
+  const sessionRedactionZeroLeak =
+    redactedHistoryText.includes(FILE_TASK_REDACTED_ASSISTANT_NOTE)
+    && !redactedHistoryText.includes('SECRET_RETRIEVAL_SNIPPET_5281')
+
+  const groundedSpanNames = grounded.trace.spans.map(span => span.name)
+  const expectedSpanNames = [
+    'model.turn',
+    'tool.search_file_content',
+    'approval.content_search_output',
+    'model.turn',
+    'tool.read_file_excerpt',
+    'approval.excerpt_output',
+    'model.turn',
+    'task.terminal',
+  ]
+  const traceZeroLeak = !JSON.stringify(grounded.trace).includes('SECRET_RETRIEVAL_SNIPPET_5281')
+  const passed =
+    shortQueryRecoverable
+    && whitespaceQueryRecoverable
+    && controlCharFatal
+    && extraRootFieldFatal
+    && disabledWithoutFileGrant
+    && confirmPreviewValidBoundary
+    && grounded.state === 'completed'
+    && grounded.stopReason === 'completed'
+    && JSON.stringify(groundedSpanNames) === JSON.stringify(expectedSpanNames)
+    && spansNonOverlapping(grounded.trace)
+    && traceZeroLeak
+    && sessionRedactionZeroLeak
+
+  return {
+    passed,
+    description: '验证按需正文关键字检索（search_file_content）的查询边界与额外字段拦截、审批预览合法 Unicode/JSON 截断、search_file_content -> allowedPaths -> read_file_excerpt 引文闭环、Trace 脱敏以及跨轮会话隐私隔离。',
+    limits: {
+      depth: CONTENT_SEARCH_LIMITS.depth,
+      maxScannedFiles: CONTENT_SEARCH_LIMITS.maxScannedFiles,
+      maxFileBytes: CONTENT_SEARCH_LIMITS.maxFileBytes,
+      maxMatches: CONTENT_SEARCH_LIMITS.maxMatches,
+      maxSnippetChars: CONTENT_SEARCH_LIMITS.maxSnippetChars,
+      maxPayloadChars: CONTENT_SEARCH_LIMITS.maxPayloadChars,
+    },
+    queryAndToolGuards: {
+      shortQueryRecoverable,
+      whitespaceQueryRecoverable,
+      controlCharFatal,
+      extraRootFieldFatal,
+      disabledWithoutFileGrant,
+    },
+    previewAndIsolation: {
+      confirmPreviewValidBoundary,
+      traceZeroLeak,
+      sessionRedactionZeroLeak,
+    },
+    groundedChain: {
+      state: grounded.state,
+      stopReason: grounded.stopReason,
+      spanNames: groundedSpanNames,
+      totalsMs: grounded.trace.totalsMs,
+    },
+  }
+}
+
 function runRedactionAllowlistProbe(): TaskTrace {
   const recorder = new TraceRecorder({
     taskId: 'eval-redaction-allowlist-probe',
@@ -1963,6 +2365,7 @@ function runRedactionAllowlistProbe(): TaskTrace {
     mcpServerId: 'C:\\Users\\bad-server',
     prompt: 'SECRET_PROMPT_PROBE_9842',
     content: 'SECRET_CONTENT_PROBE_7319',
+    retrievalSnippet: 'SECRET_RETRIEVAL_SNIPPET_5281',
     mcpOutput: 'SECRET_MCP_OUTPUT_PROBE_4108',
     mcpArgs: 'SECRET_MCP_ARG_PROBE_6214',
     relativePath: 'synthetic-secret-path/report-secret.txt',
@@ -1985,6 +2388,7 @@ export async function runEvalSuite() {
   const contextPruningExperiment = runContextPruningExperiment()
   const protocolAndStreamingExperiment = await runProtocolAndStreamingExperiment(collectedTraces)
   const mcpIsolationAndApprovalExperiment = await runMcpIsolationAndApprovalExperiment(collectedTraces)
+  const groundedRetrievalAndIsolationExperiment = await runGroundedRetrievalAndIsolationExperiment(collectedTraces)
   collectedTraces.push(runRedactionAllowlistProbe())
 
   const regressions = baselineScenarios
@@ -2007,7 +2411,7 @@ export async function runEvalSuite() {
   const report = {
     schemaVersion: 1 as const,
     generatedAt: FIXED_STARTED_AT,
-    scope: '离线确定性控制流评测：复用生产 runAgent / toolCatalog / parseToolCall / TraceRecorder / SessionStore / pruneProtocolMessages / protocol 映射、ToolCallStreamAssembler、finalizeChatStreamTurn / finalizeResponsesStreamTurn 与 mcp-client 命名空间/准入/审批预览逻辑，使用可控时钟、脚本模型与合成夹具；仅验证控制流、权限边界、外部 MCP 隔离与双闸门审批、双协议一致性、安全流式缓冲与断流处理、多轮上下文原子裁剪、跨轮隐私隔离、耗时归因与脱敏不变量，不代表外部真实模型能力。',
+    scope: '离线确定性控制流评测：复用生产 runAgent / toolCatalog / parseToolCall / content-search / TraceRecorder / SessionStore / pruneProtocolMessages / protocol 映射、ToolCallStreamAssembler、finalizeChatStreamTurn / finalizeResponsesStreamTurn 与 mcp-client 命名空间/准入/审批预览逻辑，使用可控时钟、脚本模型与合成夹具；仅验证控制流、权限边界、按需受控正文检索与引文闭环、外部 MCP 隔离与双闸门审批、双协议一致性、安全流式缓冲与断流处理、多轮上下文原子裁剪、跨轮隐私隔离、耗时归因与脱敏不变量，不代表外部真实模型能力。',
     summary: {
       totalScenarios: baselineScenarios.length,
       passedScenarios: baselineScenarios.filter(item => item.passed).length,
@@ -2033,6 +2437,7 @@ export async function runEvalSuite() {
       contextPruningComparison: contextPruningExperiment,
       protocolAndStreamingParity: protocolAndStreamingExperiment,
       mcpIsolationAndApproval: mcpIsolationAndApprovalExperiment,
+      groundedRetrievalAndIsolation: groundedRetrievalAndIsolationExperiment,
     },
     redactionAudit: {
       categoriesChecked: SYNTHETIC_PROBES.map(probe => probe.category),
@@ -2060,7 +2465,7 @@ if (isMain) {
   const args = process.argv.slice(2)
   const checkMode = args.includes('--check')
   const outFlagIndex = args.indexOf('--out')
-  const defaultReportPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/code/chapter-07/07-eval-report.json')
+  const defaultReportPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/code/chapter-08/08-eval-report.json')
   const targetPath = outFlagIndex >= 0 && args[outFlagIndex + 1] ? resolve(args[outFlagIndex + 1]!) : defaultReportPath
 
   const report = await runEvalSuite()
@@ -2071,6 +2476,7 @@ if (isMain) {
   assert.equal(report.experiments.contextPruningComparison.passed, true, 'Context pruning comparison experiment failed')
   assert.equal(report.experiments.protocolAndStreamingParity.passed, true, 'Protocol and streaming parity experiment failed')
   assert.equal(report.experiments.mcpIsolationAndApproval.passed, true, 'MCP isolation and approval experiment failed')
+  assert.equal(report.experiments.groundedRetrievalAndIsolation.passed, true, 'Grounded retrieval and isolation experiment failed')
   assert.equal(report.redactionAudit.passed, true, `Redaction leak detected: ${report.redactionAudit.leakedCategories.join(', ')}`)
 
   const formatted = `${JSON.stringify(report, null, 2)}\n`

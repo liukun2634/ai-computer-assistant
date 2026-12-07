@@ -234,6 +234,8 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
   element('mcp-result-meta').textContent = '暂无外部 MCP 工具结果'
   mcpPre.textContent = ''
   mcpPre.hidden = true
+  element('content-search-results').replaceChildren()
+  element('content-search-state').textContent = '暂无正文检索结果'
   element('file-results').replaceChildren()
   element('file-result-state').textContent = files ? '查找中' : '暂无文件查找结果'
   if (files) {
@@ -281,11 +283,29 @@ async function execute(mode: 'status' | 'model' | 'local'): Promise<void> {
       element('mcp-result-meta').textContent = '本次未调用外部 MCP 工具'
     }
     if (files) {
-      element('file-result-state').textContent = result.search ? `${result.search.paths.length} 条结果 · 扫描 ${result.search.scannedEntries} 项${result.search.partial ? ` · 不完整：${result.search.reasons.join(', ')}` : ' · 完整'}${result.search.ioErrors ? ` · I/O 错误 ${result.search.ioErrors}` : ''}` : '本轮未完成文件查找'
+      element('file-result-state').textContent = result.search
+        ? `${result.search.paths.length} 条结果 · 扫描 ${result.search.scannedEntries} 项${result.search.partial ? ` · 不完整：${result.search.reasons.join(', ')}` : ' · 完整'}${result.search.ioErrors ? ` · I/O 错误 ${result.search.ioErrors}` : ''}`
+        : result.contentSearch
+          ? '本次使用正文关键字检索（未调用文件名查找）'
+          : '本轮未完成文件查找'
       for (const path of result.search?.paths ?? []) {
         const item = document.createElement('li')
         item.textContent = JSON.stringify(path)
         element('file-results').append(item)
+      }
+      if (result.contentSearch) {
+        const cs = result.contentSearch
+        const completeness = cs.partial ? `不完整：${cs.reasons.join(', ')}` : '完整'
+        const skippedNote = cs.skippedBinaryOrLarge > 0 ? ` · 跳过 ${cs.skippedBinaryOrLarge} 个` : ''
+        const ioNote = cs.ioErrors > 0 ? ` · I/O 错误 ${cs.ioErrors}` : ''
+        element('content-search-state').textContent = `正文检索：${cs.matches.length} 条命中（扫描 ${cs.scannedFiles} 个文件 · ${completeness}${skippedNote}${ioNote}）`
+        for (const match of cs.matches) {
+          const item = document.createElement('li')
+          item.textContent = `${JSON.stringify(match.path)}:${match.line} — ${JSON.stringify(match.snippet)}`
+          element('content-search-results').append(item)
+        }
+      } else if (mode === 'model') {
+        element('content-search-state').textContent = '本次未执行正文检索'
       }
       if (result.excerpt) {
         const excerpt = result.excerpt
@@ -372,6 +392,8 @@ clearSessionButton.addEventListener('click', async () => {
     element('state').textContent = '就绪'
     element('file-results').replaceChildren()
     element('file-result-state').textContent = '暂无查找结果'
+    element('content-search-results').replaceChildren()
+    element('content-search-state').textContent = '暂无正文检索结果'
     element('file-excerpt-meta').textContent = '暂无正文摘录'
     const excerptPre = element<HTMLPreElement>('file-excerpt-content')
     excerptPre.textContent = ''

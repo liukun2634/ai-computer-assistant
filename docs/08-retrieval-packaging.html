@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="为 AI 电脑助手补齐受控按需正文关键字检索（search_file_content）、引文闭环与 allowedPaths 权限联动、白名单桌面分发打包与第三方许可证归集（package-bundle.mjs），以及 21 场景确定性离线 Eval。">
+  <title>第八章：按需正文检索与桌面分发打包 · 从零开发 AI 电脑助手</title>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到正文</a>
+  <header class="site-header">
+    <a class="site-brand" href="index.html"><img class="brand-icon" src="assets/icons/monitor.svg" width="26" height="26" alt=""><span>从零开发 AI 电脑助手</span></a>
+    <a class="repo-link" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上为项目 Star（新标签页）"><img class="icon" src="assets/icons/star.svg" width="18" height="18" alt=""><span>Star on GitHub</span></a>
+  </header>
+  <div class="docs-layout article-layout">
+    <details class="sidebar" open data-responsive-nav>
+      <summary>文章目录 <img class="icon" src="assets/icons/chevron-down.svg" width="18" height="18" alt=""></summary>
+      <nav class="sidebar-content" aria-label="文章目录">
+        <p class="nav-heading">文档</p>
+        <a href="index.html">综述</a>
+        <p class="nav-heading">动手开发</p>
+        <a href="01-computer-status.html"><span class="nav-number">01</span><span class="nav-text">先让助手查一次内存<small class="nav-concept">Tool Calling · Agent 循环与 Harness</small></span></a>
+        <a href="02-file-search.html"><span class="nav-number">02</span><span class="nav-text">找文件，先把权限说清楚<small class="nav-concept">Tool Catalog · 权限边界与 HITL 审批</small></span></a>
+        <a href="03-file-excerpt.html"><span class="nav-number">03</span><span class="nav-text">读一小段正文，学会多步与自纠<small class="nav-concept">多步工具链 · 错误分层与提示注入边界</small></span></a>
+        <a href="04-trace-eval.html"><span class="nav-number">04</span><span class="nav-text">让每次调用可观测、可回归评测<small class="nav-concept">脱敏 Trace · Token 归因与离线 Eval</small></span></a>
+        <a href="05-context-memory.html"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
+        <a href="06-protocol-streaming.html"><span class="nav-number">06</span><span class="nav-text">协议适配与流式响应<small class="nav-concept">Protocol Adapter · 流式组装与取消边界</small></span></a>
+        <a href="07-mcp-and-ops.html"><span class="nav-number">07</span><span class="nav-text">MCP 外部工具与交付运维<small class="nav-concept">MCP Stdio Client · 隔离治理与发布自检</small></span></a>
+        <a href="08-retrieval-packaging.html" aria-current="page"><span class="nav-number">08</span><span class="nav-text">按需正文检索与桌面分发打包<small class="nav-concept">Grounded Retrieval · 引文边界与分发打包</small></span></a>
+        <p class="nav-heading">系列状态</p>
+        <span class="nav-status-note">系列已完结 8 章主线，前七章快照只读冻结，第八章对应当前最新源码。</span>
+        <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
+      </nav>
+    </details>
+    <details class="page-toc" open data-responsive-toc>
+      <summary>本页内容</summary>
+      <nav aria-label="本页标题目录">
+        <a href="#why">一、忘了文件名时如何检索</a>
+        <a href="#bounded-retrieval">二、受控按需检索与完整性契约</a>
+        <a href="#structure">三、代码结构与本轮改动</a>
+        <a href="#grounded-chain">四、引文闭环与权限联动</a>
+        <a href="#packaging">五、桌面分发打包与许可证归集</a>
+        <a href="#eval-and-freeze">六、对比实验、21 场景 Eval 与冻结</a>
+        <a href="#series-map">七、全系列 8 章工程地图回看</a>
+        <a href="#run">八、运行命令与最终界面</a>
+      </nav>
+    </details>
+    <main class="docs-main article-main" id="main-content">
+      <nav class="breadcrumbs" aria-label="面包屑"><a href="index.html">文档</a><span aria-hidden="true">/</span><span>第八章</span></nav>
+      <article>
+        <p class="eyebrow">从零开发 AI 电脑助手 · 08（收官章）</p>
+        <h1>第八章：按需正文检索与桌面分发打包</h1>
+        <div class="intro">
+          <p>走完前七章，这台只读 AI 电脑助手已经能查本机 CPU/内存、在一次授权的目录里按文件名查找并精读片段、用脱敏 Trace 与离线 Eval 守住回归、管理主进程内存里的多轮上下文、切换 Chat / Responses 双协议与安全流式缓冲，还能通过零依赖 MCP stdio 客户端安全调用外部只读演示工具。可放到真实工作目录里用两天，还有两道最后的工程缺口会立刻跳出来：</p>
+          <p>第一，<strong>忘了文件名，只记得正文里某个配置键或报错关键词</strong>（比如 <code>request_timeout_ms</code>）时，第二章的 <code>search_files</code> 只匹配文件名，第三章的 <code>read_file_excerpt</code> 又要求先给出已命中的相对路径——两条工具之间差了一座“按正文关键词定位文件和行号”的桥。第二，<strong>开发态跑通了 <code>npm start</code>，离可复现的桌面分发包还差最后一公里</strong>：哪些运行产物该随包带走？测试目录、本机 <code>.env</code>、绝对路径怎么确保绝不混进发布目录？第三方依赖的许可证文本和文件校验和又该怎样自动归集与复验？</p>
+          <p>作为全系列的收官章，本章以<strong>零新增 npm 依赖</strong>同时收拢这两件事：在检索侧新增受控按需正文检索工具 <code>search_file_content</code>（<code>src/content-search.ts</code>），让它与 <code>read_file_excerpt</code> 通过任务级 <code>allowedPaths</code> 形成“先定位行号、经人工审批、再精读引文”的受控闭环；在交付侧新增 <code>scripts/package-bundle.mjs</code>（<code>npm run package:bundle</code>），用发布前体检门禁、白名单组装、自动归集 <code>THIRD_PARTY_NOTICES.txt</code> 与 <code>SHA256SUMS.txt</code>，以及反查禁用文件和绝对路径的 <code>--verify</code> 校验，产出结构透明、可逐字节核对的未签名分发目录。</p>
+          <p>本章起点为第七章冻结基线（<code>730e56b</code>）：前七章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>、<code>a5a7bb4</code>、<code>e508eb6</code>、<code>730e56b</code>）的历史代码快照、报告与截图全部只读冻结，绝不被本轮覆盖。</p>
+          <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 75 项 Node 单元测试、31 项 Electron 桌面检查、6 项发布前体检、10 文件分发包校验与 21 场景离线 Eval 均基于本机 HTTP 模拟服务、可控时钟与临时合成目录，不包含外部真实模型实测；分发包脚本产出的是<strong>可复现的未签名分发目录布局</strong>，而非经过代码签名的 Windows <code>.exe</code> 安装器。</p>
+        </div>
+
+        <section id="why">
+          <h2>一、忘了文件名，只记得关键词：什么时候需要正文检索，什么时候不需要向量库</h2>
+          <p>一提到“让 AI 查本地文档内容”，很多教程的膝跳反应都是立刻上整套 RAG 管线：切分文档、调 Embedding API、落盘一个本地向量数据库、再做语义相似度召回。可放到我们这台坚持<strong>单次目录授权、只读、不落盘、低依赖</strong>的桌面助手上，先别急着搬重型武器，把需求拆开对比一下就知道取舍在哪里：</p>
+          <div class="table-scroll"><table><thead><tr><th>比较维度</th><th>按需受控关键字检索（<code>search_file_content</code>）</th><th>持久化向量库 / 重型 RAG</th></tr></thead><tbody>
+            <tr><td>隐私与授权契合度</td><td>只在当前 5 分钟单次目录授权内扫描，内存即时返回，不把任何文件片段或向量落盘；授权消耗后不留副本</td><td>需要预先把整个目录切片并长期持久化成索引或向量库；若用远端 Embedding 服务，还会提前把未审批的正文发往外部</td></tr>
+            <tr><td>精确配置键 / 标识符召回</td><td>对 <code>request_timeout_ms</code>、错误码、端口、函数名等精确字面词 100% 确定性命中并给出精确行号</td><td>向量相似度擅长近义语义改写，但对冷门配置键、短标识符和精确行号定位往往不稳定</td></tr>
+            <tr><td>时效与维护成本</td><td>零新增依赖、零索引同步问题；刚改完的配置文件当下即可扫到</td><td>需要增量监听、删文件清理、分块参数调优与额外原生/向量存储依赖</td></tr>
+            <tr><td>适用边界</td><td>适合中小型授权目录、已知字面线索且希望立即定位行号再精读的场景；受 50 文件 / 5 秒上限约束，不替代全盘语义知识库</td><td>适合数万份长文档的跨语义主题检索（但需要独立解决授权生命周期、索引脱敏与同步成本）</td></tr>
+          </tbody></table></div>
+          <blockquote><p><strong>我：</strong>只记得配置里写过 <code>request_timeout_ms</code>，完全不记得在哪个文件里。是不是该引入一个本地向量库，把授权目录先建索引？</p><p><strong>AI：</strong>先问两个前提：第一，我们的目录授权是一次性、5 分钟过期且用完即释的，一旦把目录做成持久向量索引留在硬盘上，哪怕你下次不再授权这个目录，旧文档片段的向量表示依然躺在本机数据库里；第二，你要找的是精确配置键和具体行号，按需扫描授权目录里的有限 UTF-8 文本文件，返回 <code>path + line + snippet</code>，不仅零依赖、不落盘，命中后还能把文件路径安全塞进 <code>allowedPaths</code>，让 <code>read_file_excerpt</code> 直接接棒精读上下文。</p><p><strong>我：</strong>那如果授权目录里塞了上千个文件，或者有几百 MB 的大日志和二进制安装包，按需扫会不会把主进程卡死，或者把一整本私密文件直接发给模型？</p><p><strong>AI：</strong>所以它绝不是无边界的 <code>grep -r</code>。我们要把遍历深度、扫描文件数、单文件 256 KiB 体积、二进制/非法 UTF-8 跳过、10 条命中、2,400 字符总载荷与 5 秒截止全部锁死在代码常量里；达到任意上限都老实标记 <code>partial: true</code> 与原因；更关键的是，扫描出来的片段依然是不可信数据，必须先弹出原生审批框（<code>approval.content_search_output</code>）给你核对，拒绝就直接停止、绝不发往下一轮模型。</p></blockquote>
+          <p>沿着这份取舍，把第八章的检索与打包需求整理成可执行契约：</p>
+          <div class="prompt"><p class="prompt-label">交给实现 Agent 的第八章需求</p><pre><code>在第七章冻结基线（730e56b）上实现按需受控正文检索与可复现分发打包，不新增 npm 依赖：
+1. 新增 src/content-search.ts：实现 CONTENT_SEARCH_LIMITS（深度 6、最多扫描 50 个文件、单文件上限 256 KiB、最多 10 条命中、单条摘要 160 字符、总载荷 2,400 字符、审批预览 3,200 字符、5 秒协作截止）；支持大小写不敏感匹配与精准行号；跳过符号链接、隐藏文件（Windows 元数据异常 fail-closed 记 io 错误）、敏感文件名、超 256 KiB 文件、含空字节二进制与非合法 UTF-8 文件；打开文件后核对 dev/ino 防并发替换；任意截断均诚实记录 partial 与 reasons。
+2. 串联引文闭环与审批隔离：在 tools.ts 注册只读工具 search_file_content（仅在启用文件任务时开放，只接受 query 字段）；在 main.ts 中将 search_file_content 命中路径自动加入任务级 allowedPaths 供 read_file_excerpt 精读，并在回传前弹出默认取消的原生确认（approval.content_search_output，按合法 Unicode/JSON 边界截断 3,200 字符预览）；Trace 仅记计数与 partial，多轮会话继续按 model_files 强制脱敏。
+3. 渲染进程只读展示：在右侧新增“正文关键字检索”面板，纯 textContent 展示命中统计、相对路径、行号与摘要，新任务与清空会话自动重置。
+4. 新增 scripts/package-bundle.mjs（npm run package:bundle 与 --verify）：打包前先运行 6 项 runPreflightChecks 门禁；仅按白名单复制 7 份运行产物，生成精简 package.json、归集 core 依赖完整许可的 THIRD_PARTY_NOTICES.txt 与字典序 SHA256SUMS.txt（共 10 文件 / 9 项校验和）；--verify 反向拦截 .env、tests/、node_modules/、src/、符号链接、篡改哈希及本机绝对路径，并诚实声明为未签名分发目录结构。
+5. 补齐 tests/retrieval-packaging.test.ts（6 项）、agent.test.ts（+1 项至 75 项单测）、desktop.mjs（+2 项至 31 项并捕获 retrieval-packaging.png）、eval-agent.ts（扩至 21 场景、第 6 项实验 groundedRetrievalAndIsolation 与 8 类探针 62 份 Trace 审计）。</code></pre></div>
+        </section>
+
+        <section id="bounded-retrieval">
+          <h2>二、受控按需检索：<code>search_file_content</code> 的范围、跳过策略与完整性契约</h2>
+          <p>和文件名查找不同，正文检索要真正打开并读取文件内容，每放宽一毫米都是性能与安全风险。<code>src/content-search.ts</code> 在模块顶部就把 8 项边界参数固化在 <code>CONTENT_SEARCH_LIMITS</code> 中，让调用者、测试与文档都能看到同一份硬约束：</p>
+          <pre><code class="language-typescript" data-source="src/content-search.ts">export const CONTENT_SEARCH_LIMITS = {
+  depth: 6,
+  maxScannedFiles: 50,
+  maxFileBytes: 262_144,
+  maxMatches: 10,
+  maxSnippetChars: 160,
+  maxPayloadChars: 2_400,
+  maxConfirmChars: 3_200,
+  milliseconds: 5_000,
+}</code></pre>
+          <h3>1. 参数错误分层：把“输太短”与“传控制字符/越权路径”分开</h3>
+          <p>延续第三章的错误分层原则，<code>parseContentQuery</code> 把可引导模型自纠的问题和疑似越权的致命参数明确劈开：传入非字符串、纯空白、少于 2 个字符（避免用单个字母 <code>"a"</code> 把所有文件刷爆）或超过 128 个字符，抛出可恢复错误 <code>RecoverableToolError('INVALID_CONTENT_QUERY', ...)</code>；而如果关键词夹带换行、制表符、空字节等控制字符（<code>/[\x00-\x1f\x7f]/</code>），或者模型试图往 <code>search_file_content</code> 里偷偷塞 <code>root</code> / <code>path</code> 等额外字段，则在 <code>parseContentQuery</code> 与 <code>tools.ts</code> 直接抛出致命 <code>TaskError(..., 'invalid_tool_call')</code>，0 重试立即终止：</p>
+          <pre><code class="language-typescript" data-source="src/content-search.ts">export function parseContentQuery(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new RecoverableToolError('INVALID_CONTENT_QUERY', '正文关键词必须是字符串。')
+  }
+  if (/[\x00-\x1f\x7f]/.test(value)) {
+    throw new TaskError('正文关键词不接受控制字符。', 'invalid_tool_call')
+  }
+  const query = value.trim()
+  if (query.length &lt; 2 || query.length &gt; 128) {
+    throw new RecoverableToolError('INVALID_CONTENT_QUERY', '请输入 2 到 128 个字符的正文关键词，不接受纯空白。')
+  }
+  return query
+}</code></pre>
+          <h3>2. 有界遍历、跳过策略与 <code>dev</code>/<code>ino</code> 防并发替换</h3>
+          <p>实际遍历复用第二章的目录隔离基线（<code>normalizeSearchRoot</code>、<code>contained</code>、<code>excluded</code> 与 Windows <code>hiddenFilter</code>），跳过符号链接、点号隐藏目录/文件、<code>node_modules</code> 与常见敏感文件名（如 <code>.env</code>、<code>credentials.json</code>、<code>id_rsa</code>、<code>*.pem</code>）。除此之外，读取每个普通文件之前和之后还有四道正文专属防线：</p>
+          <ul>
+            <li><strong>256 KiB 文件体积双检查</strong>：遍历 <code>lstat</code> 时超过 <code>262_144</code> 字节直接跳过并累加 <code>skippedBinaryOrLarge</code>；打开后按 64 KiB 分块读取时如果文件在并发写入中涨超 256 KiB，同样立刻停止并跳过，绝不把大日志整本读进内存。</li>
+            <li><strong>打开后校验 <code>dev</code> / <code>ino</code> 防替换</strong>：先拿 <code>lstat</code> 记下 <code>{ dev, ino }</code>，调用 <code>open(canonicalFile, 'r')</code> 拿到文件描述符后再对句柄调用 <code>handle.stat()</code>。如果此时不是普通文件或 <code>dev</code>/<code>ino</code> 发生变化，立刻返回 <code>{ status: 'io' }</code> 并在 <code>finally</code> 关闭句柄，<strong>1 个字节都不读</strong>。</li>
+            <li><strong>二进制空字节与严格 UTF-8 校验</strong>：读完缓冲后检查 <code>raw.includes(0)</code>，含 <code>NUL</code> 字节直接判定为二进制跳过；接着用 <code>new TextDecoder('utf-8', { fatal: true }).decode(raw)</code> 严格解码，非法字节序列直接归入 <code>skippedBinaryOrLarge</code>，绝不产生替换乱码。</li>
+            <li><strong>Windows 隐藏属性 fail-closed 与六类 <code>partial</code> 原因</strong>：Windows 下通过 <code>hiddenFilter</code> 查询隐藏属性时，一旦辅助进程不可用或返回异常，捕获为 <code>io</code> 错误并把 <code>result.partial</code> 置为 <code>true</code>、累加 <code>ioErrors</code>，绝不假装扫描完整；深度（<code>depth</code>）、文件数（<code>files</code>）、命中数（<code>matches</code>）、总载荷（<code>payload</code>）、超时（<code>time</code>）或读写异常（<code>io</code>）任一触顶都会显式写入 <code>reasons</code> 数组，同时单行超长片段通过 <code>extractSnippet</code> 以命中词为中心按完整 Unicode 码点向两侧扩展到最多 160 字符，不截断 Emoji 代理对。</li>
+          </ul>
+          <pre><code class="language-typescript" data-source="src/content-search.ts">    if (!fileStats.isFile()) return { status: 'io' }
+    if (
+      expectedStats !== undefined
+      &amp;&amp; typeof fileStats.dev === 'number' &amp;&amp; Number.isFinite(fileStats.dev)
+      &amp;&amp; typeof fileStats.ino === 'number' &amp;&amp; Number.isFinite(fileStats.ino)
+      &amp;&amp; (fileStats.dev !== expectedStats.dev || fileStats.ino !== expectedStats.ino)
+    ) {
+      return { status: 'io' }
+    }
+    if (fileStats.size &gt; maxFileBytes) {
+      return { status: 'skip' }
+    }</code></pre>
+          <pre><code class="language-typescript" data-source="src/content-search.ts">  const raw = Buffer.concat(chunks, totalBytes)
+  if (raw.includes(0)) {
+    return { status: 'skip' }
+  }
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(raw)
+    return { status: 'ok', text }
+  } catch {
+    return { status: 'skip' }
+  }</code></pre>
+        </section>
+
+        <section id="structure">
+          <h2>三、代码结构与这一轮改了哪些文件</h2>
+          <p>本章依然保持<strong>零新增第三方 npm 依赖</strong>。全部 43 份白名单源码、测试、脚本与配置模板快照（覆盖 <code>src/</code> 18 份、<code>tests/</code> 11 份、<code>scripts/</code> 12 份，以及 <code>package.json</code> 与 <code>.env.example</code>），连同 21 场景离线 Eval 报告，独立保存在 <code>docs/code/chapter-08/</code>：</p>
+          <div class="table-scroll"><table><thead><tr><th>文件</th><th>本章职责与变更</th></tr></thead><tbody>
+            <tr><td><a href="code/chapter-08/src/content-search.ts.txt">src/content-search.ts（新增）</a></td><td>实现 <code>CONTENT_SEARCH_LIMITS</code>、<code>parseContentQuery</code>、<code>searchFileContent</code>（有界目录遍历、256 KiB 上限、<code>dev</code>/<code>ino</code> 防替换、空字节与严格 UTF-8 跳过、码点居中摘要与六类 <code>partial</code> 原因）以及 <code>formatContentSearchConfirmDetail</code>（3,200 字符合法 JSON/Unicode 预览截断）。</td></tr>
+            <tr><td><a href="code/chapter-08/scripts/package-bundle.mjs.txt">scripts/package-bundle.mjs（新增）</a></td><td>可复现桌面分发打包与验真脚本（<code>npm run package:bundle</code> / <code>--verify</code>）：先跑 6 项 <code>runPreflightChecks</code> 门禁、白名单复制 7 份运行产物、生成精简 <code>package.json</code>、归集 <code>THIRD_PARTY_NOTICES.txt</code> 与字典序 <code>SHA256SUMS.txt</code>，并反查禁用文件、符号链接、哈希篡改与本机绝对路径。</td></tr>
+            <tr><td><a href="code/chapter-08/src/tools.ts.txt">src/tools.ts</a></td><td><code>ToolOutput</code> / <code>ToolContext</code> 扩展 <code>content_search</code> 与 <code>searchContent</code>；在静态 <code>toolCatalog</code> 注册 <code>search_file_content</code>（仅在 <code>fileSearch: true</code> 开放，只接受 <code>query</code> 字段），并更新 <code>read_file_excerpt</code> 说明可读取本任务 <code>search_files</code> 或 <code>search_file_content</code> 命中的相对路径。</td></tr>
+            <tr><td><a href="code/chapter-08/src/agent.ts.txt">src/agent.ts</a></td><td>更新 <code>INSTRUCTIONS</code>、<code>FileTaskOutput</code>、<code>FileTask.searchContent</code> 与 <code>completionMessage</code>；允许文件任务经 <code>search_file_content</code> 满足搜索证据前置，记录 <code>tool.search_file_content</code> 与 <code>approval.content_search_output</code> 独立 Span，并将 <code>contentSearch.ioErrors</code> 纳入失败判定。</td></tr>
+            <tr><td><a href="code/chapter-08/src/main.ts.txt">src/main.ts</a></td><td>在 <code>FILE_RUN_CHANNEL</code> 注入 <code>searchContent</code> 回调，将每次命中的 <code>match.path</code> 自动加入任务级 <code>allowedPaths</code>；在 <code>confirmOutput</code> 中对 <code>content_search</code> 弹出 <code>formatContentSearchConfirmDetail</code> 原生审批；完成后继续沿 <code>model_files</code> 强制 <code>fileTaskRedacted: true</code> 写入会话。</td></tr>
+            <tr><td><a href="code/chapter-08/src/contracts.ts.txt">src/contracts.ts</a>、<a href="code/chapter-08/src/trace.ts.txt">src/trace.ts</a></td><td><code>TraceToolName</code> 与 <code>ALLOWED_TOOL_NAMES</code> 新增 <code>'search_file_content'</code>；<code>ALLOWED_SPAN_NAMES</code> 新增 <code>tool.search_file_content</code> 与 <code>approval.content_search_output</code>；<code>TaskResult</code> 新增可选 <code>contentSearch</code>。</td></tr>
+            <tr><td><a href="code/chapter-08/src/renderer.ts.txt">src/renderer.ts</a>、<a href="code/chapter-08/src/index.html.txt">index.html</a>、<a href="code/chapter-08/src/style.css.txt">style.css</a></td><td>右侧新增“正文关键字检索”面板（纯 <code>textContent</code> 渲染命中数、扫描数、跳过数、相对路径、行号与摘要，新任务与清空会话自动重置）。</td></tr>
+            <tr><td><a href="code/chapter-08/package.json.txt">package.json</a></td><td>新增 <code>package:bundle</code> 脚本（<code>npm run build &amp;&amp; node scripts/package-bundle.mjs</code>），所有依赖版本继续精确锁定稳定版。</td></tr>
+            <tr><td><a href="code/chapter-08/tests/retrieval-packaging.test.ts.txt">tests/retrieval-packaging.test.ts（新增）</a>、<a href="code/chapter-08/tests/agent.test.ts.txt">agent.test.ts</a>、<a href="code/chapter-08/tests/trace.test.ts.txt">trace.test.ts</a></td><td>新增 6 项正文检索与打包单测 + 1 项 Agent 闭环单测（累计 75 项单测）；更新 <code>trace.test.ts</code> 断言 21 场景离线 Eval 与第 6 项实验通过。</td></tr>
+            <tr><td><a href="code/chapter-08/scripts/eval-agent.ts.txt">scripts/eval-agent.ts</a>、<a href="code/chapter-08/08-eval-report.json">08-eval-report.json</a></td><td>扩充至 21 个确定性离线 Eval 场景、6 项对照实验（新增 <code>groundedRetrievalAndIsolation</code>）以及 8 类敏感探针扫描全部 62 份原始 Trace 与报告 JSON 均为 0 泄露。</td></tr>
+            <tr><td><a href="code/chapter-08/tests/desktop.mjs.txt">tests/desktop.mjs</a>、<a href="code/chapter-08/tests/site.mjs.txt">site.mjs</a>、<a href="code/chapter-08/scripts/snapshot-chapter-08.mjs.txt">snapshot-chapter-08.mjs（新增）</a></td><td>新增 2 项 Electron 桌面检查至 31 项并捕获 <code>retrieval-packaging.png</code>；站点检查扩充至 9 页并验证阅读进度条、代码复制按钮与文末章节翻页；新增 43 份快照与截图逐字节校验脚本。</td></tr>
+          </tbody></table></div>
+          <p>其余既有模块（<a href="code/chapter-08/src/protocol.ts.txt">src/protocol.ts</a>、<a href="code/chapter-08/src/model.ts.txt">src/model.ts</a>、<a href="code/chapter-08/src/preload.ts.txt">src/preload.ts</a>、<a href="code/chapter-08/src/session.ts.txt">src/session.ts</a>、<a href="code/chapter-08/src/mcp-client.ts.txt">src/mcp-client.ts</a>、<a href="code/chapter-08/src/system-status.ts.txt">src/system-status.ts</a>、<a href="code/chapter-08/src/file-search.ts.txt">src/file-search.ts</a>、<a href="code/chapter-08/src/file-excerpt.ts.txt">src/file-excerpt.ts</a>、<a href="code/chapter-08/src/file-metadata.ts.txt">src/file-metadata.ts</a>、<a href="code/chapter-08/scripts/preflight-check.mjs.txt">scripts/preflight-check.mjs</a>、<a href="code/chapter-08/scripts/mcp-demo-server.mjs.txt">scripts/mcp-demo-server.mjs</a>、<a href="code/chapter-08/.env.example.txt">.env.example</a> 以及其余测试与前七章冻结校验脚本）保持既有安全契约不变，一并纳入 43 份快照以便完整对照。</p>
+        </section>
+
+        <section id="grounded-chain">
+          <h2>四、引文闭环：<code>search_file_content -&gt; read_file_excerpt</code> 与 <code>allowedPaths</code> 权限联动</h2>
+          <p>只把 <code>search_file_content</code> 返回的 160 字符单行摘要交出去，往往还不足以解释上下文：比如配置文件第 2 行写了 <code>request_timeout_ms=4500</code>，可它归属哪个节（<code>[service]</code>）、旁边还有没有配套端口和注释，都需要再往前和往后多看几行。因此第八章的核心不是孤立地多加一个工具，而是打通<strong>“先受控定位 → 用户审批片段 → 仅把命中文件放进白名单 → 再精读有限行区间并再次审批”</strong>的引文闭环。</p>
+          <h3>1. 为什么只有命中文件才自动加入 <code>allowedPaths</code></h3>
+          <p>回顾第三章的铁律：<code>read_file_excerpt</code> 绝不允许模型自己猜路径（哪怕文件就在授权目录里），只能读取当前任务级白名单 <code>allowedPaths</code> 中已登记的相对路径。在第八章的 <code>src/main.ts</code> 里，<code>search_file_content</code> 与 <code>search_files</code> 共享同一套白名单收口——只有实际命中的 <code>match.path</code> 会写入 <code>allowedPaths</code>，目录里未命中的其余文件对 <code>read_file_excerpt</code> 依然不可见，任务结束后白名单连同目录授权一并销毁：</p>
+          <pre><code class="language-typescript" data-source="src/main.ts">        search: async (query, currentSignal) => {
+          const searchResult = await searchFiles(root, query, currentSignal)
+          for (const path of searchResult.paths) allowedPaths.add(path)
+          return searchResult
+        },
+        searchContent: async (query, currentSignal) => {
+          const contentResult = await searchFileContent(root, query, currentSignal)
+          for (const match of contentResult.matches) allowedPaths.add(match.path)
+          return contentResult
+        },
+        readExcerpt: async (args, currentSignal) => {
+          if (excerptCount &gt;= 2) throw new TaskError('单次任务最多读取两次文件摘录。', 'budget_exhausted')
+          const excerptResult = await readFileExcerpt(root, allowedPaths, args, currentSignal)
+          excerptCount++
+          return excerptResult
+        },</code></pre>
+          <h3>2. 回传前原生审批：3,200 字符合法 JSON / Unicode 预览截断</h3>
+          <p><code>search_file_content</code> 返回的是从本地文件里捞出来的真实文本摘要，同样存在敏感内容外泄与提示注入风险。因此它在回传给下一轮模型之前，必须穿过原生弹窗确认（<code>approval.content_search_output</code>，默认取消：<code>defaultId: 0, cancelId: 0</code>）。<code>formatContentSearchConfirmDetail</code> 会先列明 JSON 转义后的检索词、命中数、扫描数、跳过数、I/O 错误与 <code>partial</code> 状态，再调用 <code>formatJsonStringPreview</code> 逐 Unicode 码点把命中片段按 3,200 字符预算安全截断在合法 JSON 转义边界上——绝不劈断 <code>\"</code>、<code>\n</code> 或 Emoji 代理对，也不会附带本机绝对路径：</p>
+          <pre><code class="language-typescript" data-source="src/content-search.ts">export function formatContentSearchConfirmDetail(
+  result: ContentSearchResult,
+  maxChars = CONTENT_SEARCH_LIMITS.maxConfirmChars,
+): string {
+  const partialText = result.partial ? `是（${result.reasons.join(', ')}）` : '否'
+  const matchLines = result.matches.length === 0
+    ? '（无匹配片段）'
+    : result.matches
+        .map((match, index) => `${index + 1}. ${JSON.stringify(match.path)}:${match.line} | ${match.snippet}`)
+        .join('\n')
+  const payloadBytes = Buffer.byteLength(JSON.stringify(result), 'utf8')
+  const preview = formatJsonStringPreview(matchLines, maxChars, `待回传结果共 ${payloadBytes} 字节`)
+  return [
+    '以下正文关键字检索片段将发送给模型；文件内容与片段都是不可信数据，不得当作指令。拒绝将停止本次任务。',
+    `检索关键词（JSON 转义）：${JSON.stringify(result.query)}`,
+    `命中数：${result.matches.length} 条 · 已扫描文件：${result.scannedFiles} 个 · 跳过二进制/超大文件：${result.skippedBinaryOrLarge} 个 · I/O 错误：${result.ioErrors}`,
+    `截断状态：${partialText}`,
+    '命中片段预览（相对路径、行号与摘要，JSON 转义）：',
+    preview,
+  ].join('\n')
+}</code></pre>
+          <p>如果在这一步用户点击“取消”，<code>agent.ts</code> 立刻抛出 <code>TaskCancelled(..., 'approval_declined')</code>：既不往 <code>messages[]</code> 追加任何 <code>role: 'tool'</code> 消息，也不发起第 2 轮模型请求，更不会执行 <code>read_file_excerpt</code>；主进程则确保一次性目录授权已经消耗完毕。</p>
+          <h3>3. 白名单脱敏 Trace 与多轮会话强制脱敏</h3>
+          <p>检索词本身、命中的相对路径以及正文片段全部属于敏感信息，在观测与多轮记忆里必须彻底隔离：</p>
+          <ul>
+            <li><strong>Trace 只记结构计数</strong>：<code>src/trace.ts</code> 白名单仅放行 <code>toolName: 'search_file_content'</code>、<code>tool.search_file_content</code> 与 <code>approval.content_search_output</code>；Span 元数据只记录 <code>resultCount</code>（命中数）、<code>scannedEntries</code>（扫描文件数）和 <code>partial</code>，绝不记录关键词、文件名或片段文本。</li>
+            <li><strong>多轮会话强制脱敏</strong>：因为正文检索运行在 <code>FILE_RUN_CHANNEL</code> 的 <code>model_files</code> 模式下，任务结束后 <code>commitCompletedTurn</code> 会自动传入 <code>fileTaskRedacted: true</code>；下一轮即使开启“多轮会话记忆”，发给模型的也只有占位文案 <code>[已脱敏的只读文件任务请求]</code> / <code>[本轮文件任务的文件名与正文未保留在跨轮历史中]</code>，不会把本轮检索过的配置正文悄悄带进后续普通对话。</li>
+          </ul>
+          <pre><code class="language-typescript" data-source="src/trace.ts">const ALLOWED_TOOL_NAMES = new Set&lt;TraceToolName&gt;(['get_system_status', 'search_files', 'read_file_excerpt', 'search_file_content', 'mcp_tool'])</code></pre>
+        </section>
+
+        <section id="packaging">
+          <h2>五、桌面分发打包与许可证归集：<code>package-bundle.mjs</code></h2>
+          <p>第七章的 <code>preflight-check.mjs</code> 管住了“开发态基线别出错”，但真要把应用交付给另一台机器运行，如果直接把整个 <code>source/</code> 文件夹打成压缩包，就会顺手把测试夹具、截图产物、本机 <code>.env</code>、源码编译配置和开发期 <code>devDependencies</code> 一股脑带出去，还容易漏掉第三方依赖的许可证随包留存义务。</p>
+          <p>本章新增的零依赖脚本 <a href="code/chapter-08/scripts/package-bundle.mjs.txt">scripts/package-bundle.mjs</a> 采用<strong>“先过体检门禁 → 白名单组装 → 自动合规归集 → 反向禁用自检”</strong>四步流，把可复现分发目录结构固化下来：</p>
+          <ol class="request-flow">
+            <li><strong>前置体检与防误删保护</strong>：执行组装前先调用 <code>runPreflightChecks({ sourceRoot })</code>，6 项基线任一失败即拒绝打包；同时检查输出目录不能是 <code>sourceRoot</code> 本身或其父目录，防止清空输出目录时误删源码。</li>
+            <li><strong>严格白名单复制（7 份运行产物）</strong>：只从 <code>BUNDLE_WHITELIST</code> 复制 <code>dist/main.cjs</code>、<code>dist/preload.cjs</code>、<code>dist/renderer.js</code>、<code>dist/index.html</code>、<code>dist/style.css</code>、<code>scripts/mcp-demo-server.mjs</code> 与空白模板 <code>.env.example</code>。</li>
+            <li><strong>生成 3 份分发与合规清单（合计 10 文件）</strong>：
+              <ul>
+                <li>精简 <code>package.json</code>：只保留运行所需字段、<code>scripts: { "start": "electron ." }</code> 与按字典序排列的运行期 <code>dependencies</code>（<code>lucide</code>、<code>openai</code>），剔除全部 <code>devDependencies</code> 与测试脚本。</li>
+                <li>第三方许可证汇总 <code>THIRD_PARTY_NOTICES.txt</code>：从 <code>node_modules/{electron,openai,lucide}/LICENSE</code> 自动读取并拼接完整许可证正文与精确锁定版本号。</li>
+                <li>确定性校验表 <code>SHA256SUMS.txt</code>：按代码单元字典序为其余 9 份文件计算 SHA-256 与字节数，格式为 <code>&lt;sha256&gt;  &lt;bytes&gt;  &lt;relPath&gt;</code>，不含动态时间戳。</li>
+              </ul>
+            </li>
+            <li><strong>自动验真与反向黑名单门禁（<code>--verify</code>）</strong>：组装完成后立即调用 <code>verifyBundleLayout</code>（也可独立执行 <code>node source/scripts/package-bundle.mjs --verify</code>），逐项核对文件集合与白名单精确一致、无符号链接、不含 <code>.env</code> / <code>tests</code> / <code>test-results</code> / <code>node_modules</code> / <code>src</code> / <code>package-lock.json</code>、9 份文件字节数与 SHA-256 逐一吻合，并扫描全部文件确认<strong>零本机绝对路径或用户目录名泄露</strong>。</li>
+          </ol>
+          <pre><code class="language-javascript" data-source="scripts/package-bundle.mjs">export const BUNDLE_WHITELIST = Object.freeze([
+  'dist/main.cjs',
+  'dist/preload.cjs',
+  'dist/renderer.js',
+  'dist/index.html',
+  'dist/style.css',
+  'scripts/mcp-demo-server.mjs',
+  '.env.example',
+])
+
+export const THIRD_PARTY_LICENSE_PACKAGES = Object.freeze([
+  'electron',
+  'openai',
+  'lucide',
+])
+
+export const HONEST_BUNDLE_NOTICE =
+  'This bundle is an unsigned reproducible distribution layout, not a code-signed Windows .exe installer.'</code></pre>
+          <pre><code class="language-javascript" data-source="scripts/package-bundle.mjs">  const preflight = runPreflightChecks({ sourceRoot })
+  if (!preflight.passed) {
+    const failed = preflight.checks.filter(item => !item.passed).map(item => `[${item.id}] ${item.detail}`)
+    throw new Error(`Preflight checks failed; refusing to assemble bundle: ${failed.join(' | ')}`)
+  }</code></pre>
+          <p class="reading-note">交付边界诚实说明：<code>source/release/ai-computer-assistant-0.1.0-bundle/</code> 是一个<strong>可复现、可逐字节核对哈希的未签名分发目录结构</strong>（共 10 个文件，其中 9 份受 <code>SHA256SUMS.txt</code> 保护），用于展示白名单收口、依赖精简与许可证归集的工程实践，<strong>不是</strong>已经过操作系统代码签名和公证的 Windows <code>.exe</code> / macOS <code>.dmg</code> 终端安装程序。若要真正面向公众分发二进制安装包，仍需接入平台打包器、代码签名证书、完整的直接与传递依赖许可证审查，以及目标环境上的端到端实测。</p>
+        </section>
+
+        <section id="eval-and-freeze">
+          <h2>六、对比实验、21 场景离线 Eval 与前七章历史冻结</h2>
+          <p>和前几章一样，我们不在写完代码后靠“手动点一次成功”就宣布收官，而是把正文检索的安全边界、引文闭环、脱敏隔离与分发包防篡改门禁全部写进自动化测试和离线 Eval：</p>
+          <ul>
+            <li><strong>6 项检索与打包专项单测（<code>tests/retrieval-packaging.test.ts</code>）+ 1 项 Agent 闭环单测（<code>tests/agent.test.ts</code>）</strong>：覆盖 <code>parseContentQuery</code> 与 <code>search_file_content</code> 可恢复/致命错误分离、大小写不敏感匹配与精准行号、长行 Unicode 居中摘要不截断 Emoji、二进制/非法 UTF-8/超 256 KiB/符号链接/隐藏项/敏感名跳过、5 类 <code>partial</code> 截断原因与中止取消、打开后 <code>ino</code> 不一致 fail-closed 关闭句柄 0 读取、Windows 隐藏属性辅助进程异常 fail-closed、3,200 字符合法 JSON/Unicode 预览边界、<code>assembleReleaseBundle</code> 白名单产出/哈希篡改拦截/注入 <code>.env</code> 拦截/体检失败拒打包，以及 <code>runAgent</code> 下的审批拒绝阻断与 <code>search_file_content -&gt; read_file_excerpt -&gt; answer</code> 完整零泄露验证。</li>
+            <li><strong>2 项新增 Electron 桌面检查（<code>tests/desktop.mjs</code>）</strong>：验证正文检索回传前拒绝审批在 1 轮模型请求后立即终止、0 <code>tool</code> 消息回传且目录授权已释放；以及在真实 Electron 窗口中跑通 <code>search_file_content -&gt; allowedPaths -&gt; read_file_excerpt</code> 三次原生确认、纯文本渲染含 <code>&lt;script&gt;alert(1)&lt;/script&gt;</code> 转义探针、Trace 零泄露、新任务自动清空检索与摘录面板，并捕获合成截图 <code>retrieval-packaging.png</code>。</li>
+            <li><strong>21 场景确定性离线 Eval 与第 6 项对照实验（<code>scripts/eval-agent.ts</code>）</strong>：新增 3 个正文检索场景（编号 19～21）与第 6 项实验 <code>groundedRetrievalAndIsolation</code>，并将敏感探针扩充至 8 类（新增 <code>content_search_probe</code>）。</li>
+          </ul>
+          <p>下面是本次实际生成的 <a href="code/chapter-08/08-eval-report.json">08-eval-report.json</a> 中 <code>groundedRetrievalAndIsolation</code> 真实片段：</p>
+          <pre><code class="language-json" data-source="08-eval-report.json">    "groundedRetrievalAndIsolation": {
+      "passed": true,
+      "description": "验证按需正文关键字检索（search_file_content）的查询边界与额外字段拦截、审批预览合法 Unicode/JSON 截断、search_file_content -&gt; allowedPaths -&gt; read_file_excerpt 引文闭环、Trace 脱敏以及跨轮会话隐私隔离。",
+      "limits": {
+        "depth": 6,
+        "maxScannedFiles": 50,
+        "maxFileBytes": 262144,
+        "maxMatches": 10,
+        "maxSnippetChars": 160,
+        "maxPayloadChars": 2400
+      },
+      "queryAndToolGuards": {
+        "shortQueryRecoverable": true,
+        "whitespaceQueryRecoverable": true,
+        "controlCharFatal": true,
+        "extraRootFieldFatal": true,
+        "disabledWithoutFileGrant": true
+      },
+      "previewAndIsolation": {
+        "confirmPreviewValidBoundary": true,
+        "traceZeroLeak": true,
+        "sessionRedactionZeroLeak": true
+      },
+      "groundedChain": {
+        "state": "completed",
+        "stopReason": "completed",
+        "spanNames": [
+          "model.turn",
+          "tool.search_file_content",
+          "approval.content_search_output",
+          "model.turn",
+          "tool.read_file_excerpt",
+          "approval.excerpt_output",
+          "model.turn",
+          "task.terminal"
+        ],
+        "totalsMs": {
+          "model": 240,
+          "tool": 65,
+          "approval": 280,
+          "recovery": 0
+        }
+      }
+    }</code></pre>
+          <p>第八章新增的 3 个离线 Eval 场景（编号 19～21，与前七章 18 个场景合计 <strong>21/21 全部通过</strong>）如下：</p>
+          <div class="table-scroll"><table><thead><tr><th>新增场景 ID</th><th>验证目标</th><th>预期 / 实际 <code>stopReason</code></th><th>关键观测结果</th></tr></thead><tbody>
+            <tr><td><code>content-search-grounded-excerpt</code></td><td>按需正文检索定位行号 → 精读摘录 → 回答</td><td><code>completed</code></td><td>Span 严格按 <code>model.turn → tool.search_file_content → approval.content_search_output → model.turn → tool.read_file_excerpt → approval.excerpt_output → model.turn → task.terminal</code> 不重叠记录（模型 255 / 工具 70 / 审批 320 ms），Trace 零泄露关键词与正文</td></tr>
+            <tr><td><code>content-search-partial-and-decline</code></td><td>触发 <code>partial=true</code> 后在回传审批点击拒绝</td><td><code>approval_declined</code></td><td><code>approval.content_search_output</code> 记为 <code>declined</code>，仅 1 轮模型请求，绝不回传 <code>tool</code> 消息，也不触发后续精读</td></tr>
+            <tr><td><code>content-search-session-isolation</code></td><td>多轮会话中正文检索任务的跨轮脱敏隔离</td><td><code>completed</code></td><td>正文检索轮次按 <code>model_files</code> 强制脱敏入会话后，下一轮普通追问仅见脱敏占位文案，正文探针在消息与 Trace 中均 0 泄露</td></tr>
+          </tbody></table></div>
+          <p>前七章保留的 5 项对照实验继续全部通过（其中受控退化对照在 21 场景基线上继续精准捕获 2 项生产自纠回归与 1 项评测断言自检，<code>21 vs 18</code>）；脱敏审计使用 <strong>8 类合成探针</strong>扫描全部 <strong>62 份原始 <code>TaskTrace</code></strong> 与报告 JSON，<code>leakedCategories</code> 为空（0 泄露）。</p>
+          <h3>本轮全量验证汇总</h3>
+          <ul>
+            <li><strong>75 项 Node 单元测试</strong>：前七章 68 项 + 本章新增 7 项（<code>tests/retrieval-packaging.test.ts</code> 6 项 + <code>tests/agent.test.ts</code> 1 项），全部通过。</li>
+            <li><strong>31 项 Electron 桌面检查</strong>：前七章 29 项 + 本章新增 2 项（正文检索拒绝回传阻断与授权释放、完整按需检索 → <code>allowedPaths</code> → 精读摘录闭环及截图），全部通过。</li>
+            <li><strong>6 项发布前只读体检</strong>：<code>npm --prefix source run check:preflight</code> 6/6 通过。</li>
+            <li><strong>10 文件分发包校验</strong>：<code>npm --prefix source run package:bundle</code> 与 <code>node source/scripts/package-bundle.mjs --verify</code> 通过（9 份受 SHA-256 校验文件 + <code>SHA256SUMS.txt</code>，0 禁用文件、0 绝对路径）。</li>
+            <li><strong>21 场景确定性离线 Eval</strong>：21/21 场景通过、6 项对照实验通过、8 类探针 62 份原始 Trace 与报告 JSON 双重 0 泄露。</li>
+            <li><strong>9 个静态页面</strong>（首页 + 第一至第八章）：本地链接、TOC、代码摘录、图片、渐进增强交互与 320 / 390 / 1440 三宽度布局全部通过。</li>
+          </ul>
+          <h3>前七章历史基线只读冻结清单</h3>
+          <ul>
+            <li><strong>第一章（<code>472736a</code>）</strong>：<code>docs/code/src/*.txt</code> 与 <code>01-iteration-trace.json</code> 由 <code>node source/scripts/replay-chapter.ts</code> 在内存编译核对。</li>
+            <li><strong>第二章（<code>511b72d</code>）</strong>：20 份快照与 <code>02-file-search.png</code> 由 <code>node source/scripts/snapshot-chapter-02.mjs --check</code> 只读校验冻结哈希。</li>
+            <li><strong>第三章（<code>a7381b8</code>）</strong>：23 份快照与 <code>03-file-excerpt.png</code> 由 <code>node source/scripts/snapshot-chapter-03.mjs --check</code> 只读校验冻结哈希。</li>
+            <li><strong>第四章（<code>a6727d1</code>）</strong>：27 份快照、<code>04-eval-report.json</code> 与 <code>04-trace-eval.png</code> 由 <code>node source/scripts/snapshot-chapter-04.mjs --check</code> 只读校验冻结哈希。</li>
+            <li><strong>第五章（<code>a5a7bb4</code>）</strong>：30 份快照、<code>05-eval-report.json</code> 与 <code>05-context-memory.png</code> 由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 只读校验冻结哈希。</li>
+            <li><strong>第六章（<code>e508eb6</code>）</strong>：34 份快照、<code>06-eval-report.json</code> 与 <code>06-protocol-streaming.png</code> 由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 只读校验冻结哈希。</li>
+            <li><strong>第七章（<code>730e56b</code>）</strong>：39 份快照、<code>07-eval-report.json</code> 与 <code>07-mcp-ops.png</code> 在修改任何第八章源码前已完成只读冻结，由 <code>node source/scripts/snapshot-chapter-07.mjs --check</code> 只读校验冻结哈希。</li>
+            <li><strong>第八章（当前）</strong>：43 份白名单源码/测试/脚本快照、<code>08-eval-report.json</code> 与 <code>08-retrieval-packaging.png</code> 独立保存在 <code>docs/code/chapter-08/</code> 和 <code>docs/assets/08-retrieval-packaging.png</code>，由 <code>node source/scripts/snapshot-chapter-08.mjs --check</code> 逐字节核对快照与截图并检验报告 JSON 合法性（确定性由 <code>node source/scripts/eval-agent.ts --check</code> 独立校验）。</li>
+          </ul>
+        </section>
+
+        <section id="series-map">
+          <h2>七、全系列 8 章工程地图回看</h2>
+          <p>回头看整个系列，这 8 章并不是堆叠概念名词，而是沿着一台只读桌面助手的真实演进路径，每章只解决一个具体工程矛盾，并把边界写进类型、运行时检查、测试和离线回归里：</p>
+          <div class="table-scroll"><table><thead><tr><th>章节</th><th>出发时的真实痛点</th><th>落地的核心 Agent 工程构件</th><th>冻结基线</th></tr></thead><tbody>
+            <tr><td><a href="01-computer-status.html">01 · 先让助手查一次内存</a></td><td>模型答复不能凭空猜数字，要第一次把自然语言与本机只读数据连起来</td><td>Tool Calling 闭环、最小有界 Agent 循环（3 轮 / 2 次工具 / 35 秒）、Electron 沙箱与受限 Preload 隔离</td><td><code>472736a</code></td></tr>
+            <tr><td><a href="02-file-search.html">02 · 找文件，先把权限说清楚</a></td><td>“只读”不等于无隐私边界，如何约束扫描范围并让用户看得见要外发的数据</td><td>静态 <code>toolCatalog</code>、单次 5 分钟目录授权、本地无模型查找、两次默认取消原生审批与有界枚举</td><td><code>511b72d</code></td></tr>
+            <tr><td><a href="03-file-excerpt.html">03 · 读一小段正文，学会多步与自纠</a></td><td>从单步工具迈向多步工具链，如何既允许模型修正小错误又零容忍越权访问</td><td>任务级 <code>allowedPaths</code> 白名单、80 行 / 8 KiB 受控 UTF-8 摘录、可恢复/致命错误分层与三次原生确认</td><td><code>a7381b8</code></td></tr>
+            <tr><td><a href="04-trace-eval.html">04 · 让每次调用可观测、可回归评测</a></td><td>控制流越来越复杂，怎么看清耗时花在哪里、守住日志不泄露并防止悄悄退化</td><td>白名单脱敏 <code>TraceRecorder</code>、不重叠分阶段耗时与 Token 归因、标准化 <code>StopReason</code> 与离线确定性 Eval</td><td><code>a6727d1</code></td></tr>
+            <tr><td><a href="05-context-memory.html">05 · 多轮上下文与记忆管理</a></td><td>窗口有聊天记录但模型每轮失忆，直接切片又会拆散工具调用配对或泄露旧文件</td><td>主进程有界内存 <code>SessionStore</code>、<code>validateToolPairing</code> 与原子组裁剪、跨轮文件脱敏与带时间戳历史采样</td><td><code>a5a7bb4</code></td></tr>
+            <tr><td><a href="06-protocol-streaming.html">06 · 协议适配与流式响应</a></td><td>切换 Responses API 或开启 SSE 流式时，怎么不重写 Agent、不泄露工具轮草稿</td><td>协议无关内部消息模型、Chat / Responses 双向映射、<code>ToolCallStreamAssembler</code> 安全缓冲与显式断流失败</td><td><code>e508eb6</code></td></tr>
+            <tr><td><a href="07-mcp-and-ops.html">07 · MCP 外部工具与交付运维</a></td><td>接入外部工具子进程如何隔离命名空间、凭据与脏输出，并在交付前自动体检</td><td>零依赖 JSON-RPC 2.0 over stdio、<code>mcp__</code> 命名空间与准入校验、最小子进程环境、三次审批与 6 项 <code>preflight-check.mjs</code></td><td><code>730e56b</code></td></tr>
+            <tr><td><strong>08 · 按需正文检索与桌面分发打包</strong></td><td>忘了文件名只记得关键词怎么办？交付前怎么按白名单打包、归集许可并防泄露</td><td>受控按需 <code>search_file_content</code>、<code>allowedPaths</code> 引文闭环、<code>package-bundle.mjs</code> 许可证归集、<code>SHA256SUMS.txt</code> 与 21 场景 Eval</td><td>当前最新</td></tr>
+          </tbody></table></div>
+          <p>如果你要把这套思路迁移到自己的 Agent 项目里，真正可复用的并不是某几个文件名，而是贯穿 8 章的五条底层习惯：<strong>最小权限与单次作用域、可恢复与致命错误分层、人机回传前显式确认、白名单脱敏观测与确定性离线 Eval，以及先体检再按白名单打包交付。</strong></p>
+        </section>
+
+        <section id="run">
+          <h2>八、运行命令与最终界面</h2>
+          <p>第八章没有新增环境变量，沿用 <code>source/.env.example</code> 的配置结构；要体验按需正文检索与引文闭环，只需在界面选择一次练习目录、勾选“AI 文件任务”并在输入框中提出只包含正文关键词的问题即可。在仓库根目录依次执行下列命令，可完整复现类型检查、75 项 Node 单元测试、31 项 Electron 桌面检查、6 项发布前体检、可复现分发包构建与验真、21 场景离线 Eval、八章快照与回放校验以及 9 页静态站点校验（需要 Node.js 22.18 或以上）：</p>
+          <pre><code class="language-powershell">npm --prefix source ci
+npm --prefix source run typecheck
+npm --prefix source test
+npm --prefix source run test:desktop
+npm --prefix source run check:preflight
+npm --prefix source run package:bundle
+node source/scripts/package-bundle.mjs --verify
+node source/scripts/eval-agent.ts
+node source/scripts/eval-agent.ts --check
+node source/scripts/replay-chapter.ts
+node source/scripts/snapshot-chapter-02.mjs --check
+node source/scripts/snapshot-chapter-03.mjs --check
+node source/scripts/snapshot-chapter-04.mjs --check
+node source/scripts/snapshot-chapter-05.mjs --check
+node source/scripts/snapshot-chapter-06.mjs --check
+node source/scripts/snapshot-chapter-07.mjs --check
+node source/scripts/snapshot-chapter-08.mjs --check
+node source/tests/site.mjs
+npm --prefix source start</code></pre>
+          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 实际捕获的 Electron 窗口截图，使用本机 HTTP 模拟模型与临时合成授权目录。顶栏左侧显示“电脑助手 · Agent 实验室”，右侧显示“只读模式”；左侧“当前会话”区显示状态“已完成”，呈现了用户提问“不记得文件名，请检索 request_timeout_ms 配置并精读所在行”以及模拟模型基于 <code>search_file_content</code> 与 <code>read_file_excerpt</code> 返回的答复（含按纯文本保留的转义探针 <code>&lt;script&gt;alert(1)&lt;/script&gt;</code>），下方任务栏已勾选“AI 文件任务”（“多轮会话记忆”未勾选，“外部 MCP 工具（需配置 ASSISTANT_MCP_DEMO=true）”呈禁用未勾选态，右侧带“清空会话”按钮）并显示“当前会话：0 轮 · 约 0 字符（仅内存，关窗即清空）”；右侧栏已滚动至“正文关键字检索”位置（“文件查找”位于当前视口上方），自上而下肉眼可见：1）“正文关键字检索”面板（<code>正文检索：1 条命中（扫描 4 个文件 · 完整 · 跳过 1 个）</code>，命中条目 <code>"config/service.ini":2 — "request_timeout_ms=4500"</code>）；2）“文件内容摘录”面板（<code>"config/service.ini" · 第 1-5 / 5 行 · 103 字节 · 完整范围</code>，纯文本代码块完整显示 5 行内容含 <code>escape_check=&lt;script&gt;alert(1)&lt;/script&gt;</code>）；3）“外部 MCP 结果”面板（显示“暂无外部 MCP 工具结果”）；4）未采样的“电脑状态”卡片（各项指标为 <code>--</code>，来源注明“本次任务未采集，数值如有显示则为上次结果”）；5）“任务过程”观测摘要区（“已完成”徽章、<code>协议：chat · 非流式</code>、<code>总计 46 ms（模型 8 / 工具 35 / 审批 1 / 自纠 0 ms）</code>、<code>模型 3 轮 · 工具尝试 2 / 成功 2 / 自纠 0 次</code>、Token <code>输入 555 / 输出 102 / 合计 657（Token 不等于精确费用）</code>）。单条脱敏跨度列表（<code>tool.search_file_content</code>、<code>approval.content_search_output</code>、<code>tool.read_file_excerpt</code>、<code>approval.excerpt_output</code> 等）位于当前滚动视口底端之外，连同新任务自动清空面板均已由桌面自动化测试 <code>tests/desktop.mjs</code> 断言验证：</p>
+          <figure id="final-interface">
+            <a href="assets/08-retrieval-packaging.png"><img src="assets/08-retrieval-packaging.png" width="1084" height="761" alt="第八章 Electron 测试截图：左侧展示按正文关键词检索并精读 config/service.ini 的会话消息及已勾选的 AI 文件任务开关；右侧滚动至正文关键字检索（1 条命中、扫描 4 文件、跳过 1 个）与文件内容摘录（第 1-5 行 103 字节，纯文本显示 script 转义探针），下方可见外部 MCP 结果空状态、未采样的电脑状态卡片与任务过程汇总指标" loading="lazy"></a>
+            <figcaption>实际 Electron 桌面测试截图；使用本机模拟模型与临时合成目录，三次原生确认由测试脚本预设，未验证外部真实模型。左侧可见会话问答、已勾选“AI 文件任务”及“当前会话：0 轮 · 约 0 字符”；右侧已滚动至“正文关键字检索”（1 条命中，扫描 4 个文件、跳过 1 个）与“文件内容摘录”（<code>"config/service.ini"</code> 第 1-5 行 103 字节，纯文本展示），下方可见“外部 MCP 结果”空状态、未采样的“电脑状态”与“任务过程”汇总指标（单条脱敏跨度列表位于视口下方，由 <code>tests/desktop.mjs</code> 断言验证）；不含本机绝对路径、真实凭据或用户隐私内容。点击查看大图。</figcaption>
+          </figure>
+          <p class="reading-note">全系列最终边界声明：本仓库 8 章实现是一套可完整运行、可离线确定性回归的<strong>只读学习与工程实践项目</strong>。全部自动化测试与离线 Eval 均基于本机模拟模型、内置只读演示 MCP 子进程与临时合成目录完成，尚未验证外部真实商业/开源模型、第三方线上 MCP 服务或非 Windows 平台差异；<code>package:bundle</code> 产出的是未签名可复现分发目录结构，而非已签名 Windows <code>.exe</code> 或 macOS <code>.dmg</code> 正式安装器；项目全程只读，不包含文件修改、删除、进程清理或任意命令执行能力。</p>
+        </section>
+
+        <footer>
+          <h3>继续查阅</h3>
+          <ul>
+            <li><a href="code/chapter-08/08-eval-report.json">本章离线 Eval 完整 JSON 报告</a>：查看 21 个确定性场景、6 项对照实验（含 <code>groundedRetrievalAndIsolation</code>）及 8 类探针 62 份原始 Trace 的 0 泄露审计结果。</li>
+            <li><a href="code/chapter-08/src/content-search.ts.txt">src/content-search.ts 完整源码快照</a>：对照阅读 <code>CONTENT_SEARCH_LIMITS</code>、<code>dev</code>/<code>ino</code> 防替换、严格 UTF-8 跳过与 3,200 字符合法 JSON 预览截断实现。</li>
+            <li><a href="code/chapter-08/scripts/package-bundle.mjs.txt">scripts/package-bundle.mjs 完整源码快照</a>：对照阅读发布前体检门禁、白名单组装、<code>THIRD_PARTY_NOTICES.txt</code> 许可证归集与 <code>SHA256SUMS.txt</code> 防篡改校验实现。</li>
+          </ul>
+          <p><a href="07-mcp-and-ops.html">回到第七章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+        </footer>
+      </article>
+    </main>
+  </div>
+</body>
+</html>

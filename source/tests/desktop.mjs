@@ -21,6 +21,7 @@ let resolveDelayedRequest = null
 const fixture = await mkdtemp(join(tmpdir(), 'assistant-desktop-'))
 const searchRoot = join(fixture, 'synthetic-scope')
 await mkdir(join(searchRoot, 'notes'), { recursive: true })
+await mkdir(join(searchRoot, 'config'), { recursive: true })
 await writeFile(join(searchRoot, 'report.txt'), 'synthetic data')
 await writeFile(join(searchRoot, 'notes', 'report-draft.txt'), [
   '标题：合成周报（测试文件）',
@@ -29,6 +30,14 @@ await writeFile(join(searchRoot, 'notes', 'report-draft.txt'), [
   '结论：验证通过，未访问真实用户目录或外部模型。',
 ].join('\n'), 'utf8')
 await writeFile(join(searchRoot, 'notes', 'long-preview.txt'), Array.from({ length: 40 }, (_, i) => `LINE_${i + 1}:${'a'.repeat(110)}"\\`).join('\n'), 'utf8')
+await writeFile(join(searchRoot, 'config', 'service.ini'), [
+  '[service]',
+  'request_timeout_ms=4500',
+  'listen_port=8443',
+  'escape_check=<script>alert(1)</script>',
+  'mode=readonly',
+].join('\n'), 'utf8')
+await writeFile(join(searchRoot, 'config', 'binary.dat'), Buffer.from('request_timeout_ms\x00binary'))
 await writeFile(join(searchRoot, '.env'), 'not a credential; synthetic fixture')
 function writeSse(response, payload, eventName) {
   if (eventName) response.write(`event: ${eventName}\n`)
@@ -90,6 +99,25 @@ const server = createServer(async (request, response) => {
       message = { role: 'assistant', content: null, tool_calls: [{ id: 'call-long-read', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"notes/long-preview.txt","startLine":1,"lineCount":40}' } }] }
     } else {
       message = { role: 'assistant', content: '模拟模型：已收到长正文摘录。' }
+    }
+  } else if (scenario === 'content-search') {
+    if (toolCount === 0) {
+      message = {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'call-content-search', type: 'function', function: { name: 'search_file_content', arguments: '{"query":"request_timeout_ms"}' } }],
+      }
+    } else if (toolCount === 1) {
+      message = {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'call-content-excerpt', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"config/service.ini","startLine":1,"lineCount":5}' } }],
+      }
+    } else {
+      message = {
+        role: 'assistant',
+        content: '模拟模型：已通过 search_file_content 定位 config/service.ini 第 2 行，并经 read_file_excerpt 精读确认 request_timeout_ms=4500、listen_port=8443；转义探针 <script>alert(1)</script> 按纯文本保留。',
+      }
     }
   } else if (scenario === 'mcp') {
     if (toolCount === 0) {
@@ -1005,6 +1033,83 @@ try {
   await page.waitForFunction(() => document.getElementById('session-state').textContent.includes('当前会话：0 轮'))
   await application.evaluate(() => { delete process.env.ASSISTANT_MCP_DEMO })
   pass('real Electron MCP demo server executes via 3 native approvals, renders plain-text panel, redacts trace and cross-turn session, clears on new task, and captures mcp-ops.png')
+
+  // Chapter 8: On-demand content search -> allowedPaths -> read_file_excerpt grounded chain, decline gate, UI rendering, zero-leak trace, clear on new task, and retrieval-packaging.png
+  scenario = 'content-search'
+  await dialogs([1, 0])
+  await select()
+  const beforeCsDecline = requests.length
+  const declinedCs = await page.evaluate(() => window.assistant.runFiles({ taskId: 'cs-decline-test', text: '检索 request_timeout_ms 配置' }))
+  assert.equal(declinedCs.state, 'cancelled')
+  assert.equal(declinedCs.stopReason, 'approval_declined')
+  assert.equal(declinedCs.contentSearch, undefined)
+  assert.equal(requests.length - beforeCsDecline, 1)
+  assert.equal(requests.slice(beforeCsDecline).flatMap(item => item.messages).some(message => message.role === 'tool'), false)
+  assert.equal(declinedCs.trace?.spans.some(span => span.name === 'approval.content_search_output' && span.outcome === 'declined'), true)
+  assert.equal((await localTask()).state, 'failed')
+  pass('content search output decline stops after 1 model request with no tool message and releases directory grant')
+
+  await page.reload()
+  await page.waitForSelector('#task-input')
+  await dialogs([1, 1, 1])
+  const beforeCsFull = requests.length
+  await page.locator('#select-directory').click()
+  await page.waitForFunction(() => document.getElementById('scope-state').textContent.includes('已选择'))
+  await page.locator('#file-mode').check()
+  await page.locator('#task-input').fill('不记得文件名，请检索 request_timeout_ms 配置并精读所在行')
+  await page.locator('#send').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(requests.length - beforeCsFull, 3)
+  const csConfirmations = await application.evaluate(() => globalThis.confirmations)
+  assert.equal(csConfirmations.length, 3)
+  for (const confirmation of csConfirmations) {
+    assert.equal(confirmation.defaultId, 0)
+    assert.equal(confirmation.cancelId, 0)
+    assert.ok(confirmation.message.includes(new URL(environment.ASSISTANT_BASE_URL).host))
+    assert.equal(confirmation.detail.includes(searchRoot), false)
+    assert.equal(confirmation.detail.includes('synthetic-scope'), false)
+  }
+  assert.ok(csConfirmations[1].message.includes('回传正文检索片段'))
+  assert.ok(csConfirmations[1].detail.includes('命中数：1 条'))
+  assert.ok(csConfirmations[1].detail.includes('config/service.ini'))
+  assert.ok(csConfirmations[2].detail.includes('"config/service.ini"'))
+  assert.ok(csConfirmations[2].detail.includes('第 1-5 行'))
+
+  const csStateText = await page.locator('#content-search-state').textContent()
+  assert.ok(csStateText.includes('正文检索：1 条命中'))
+  assert.ok(csStateText.includes('扫描'))
+  assert.ok(csStateText.includes('跳过 1 个'))
+  assert.equal(await page.locator('#content-search-results li').count(), 1)
+  const csItemText = await page.locator('#content-search-results li').first().textContent()
+  assert.ok(csItemText.includes('"config/service.ini":2'))
+  assert.ok(csItemText.includes('request_timeout_ms=4500'))
+  assert.equal(await page.locator('#content-search-results script').count(), 0)
+  assert.ok((await page.locator('#file-excerpt-meta').textContent()).includes('"config/service.ini"'))
+  assert.equal(await page.locator('#file-excerpt-content').isVisible(), true)
+  assert.ok((await page.locator('#file-excerpt-content').textContent()).includes('request_timeout_ms=4500'))
+  assert.ok((await page.locator('#file-excerpt-content').textContent()).includes('<script>alert(1)</script>'))
+  assert.equal(await page.locator('#file-excerpt-content script').count(), 0)
+  assert.ok((await page.locator('.message.assistant').last().textContent()).includes('config/service.ini'))
+  assert.equal(await page.locator('.message.assistant script').count(), 0)
+
+  const csTraceSpansText = await page.locator('#trace-spans').textContent()
+  assert.ok(csTraceSpansText.includes('tool.search_file_content'))
+  assert.ok(csTraceSpansText.includes('approval.content_search_output'))
+  assert.ok(csTraceSpansText.includes('tool.read_file_excerpt'))
+  assert.ok(csTraceSpansText.includes('approval.excerpt_output'))
+  for (const forbidden of ['service.ini', 'request_timeout_ms', 'listen_port', 'synthetic-scope', searchRoot, 'local-test-only']) {
+    assert.equal(csTraceSpansText.includes(forbidden), false, `Content search trace UI leaked: ${forbidden}`)
+  }
+  await page.locator('#content-search-heading').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: join(artifacts, 'retrieval-packaging.png'), fullPage: true, animations: 'disabled' })
+
+  // New task automatically clears content search panel
+  await page.locator('#inspect').click()
+  await page.waitForFunction(() => document.getElementById('state').textContent === '已完成')
+  assert.equal(await page.locator('#content-search-results li').count(), 0)
+  assert.equal(await page.locator('#content-search-state').textContent(), '暂无正文检索结果')
+  assert.equal(await page.locator('#file-excerpt-content').isVisible(), false)
+  pass('on-demand content search chains into read_file_excerpt via allowedPaths, renders plain-text panels and zero-leak trace, clears on new task, and captures retrieval-packaging.png')
   scenario = 'status'
 
   await application.evaluate(() => { process.env.ASSISTANT_MODEL = 'local-fixture' })

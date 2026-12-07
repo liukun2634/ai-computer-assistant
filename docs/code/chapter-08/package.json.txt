@@ -1,0 +1,31 @@
+{
+  "name": "ai-computer-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs",
+    "start": "npm run build && electron .",
+    "test:desktop": "npm run build && node tests/desktop.mjs",
+    "check:system": "node scripts/check-system.ts",
+    "check:preflight": "node scripts/preflight-check.mjs",
+    "package:bundle": "npm run build && node scripts/package-bundle.mjs"
+  },
+  "dependencies": {
+    "lucide": "1.68.0",
+    "openai": "7.50.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "electron": "45.2.1",
+    "esbuild": "0.28.2",
+    "playwright": "1.64.1",
+    "typescript": "7.0.2"
+  }
+}

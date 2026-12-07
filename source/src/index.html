@@ -35,6 +35,11 @@
         <form id="file-search-form"><label for="file-query">文件名片段</label><div class="file-query-row"><input id="file-query" type="text" maxlength="128" autocomplete="off" placeholder="report"><button id="search-local" type="submit"><i data-lucide="search"></i>本地查找</button></div></form>
         <p id="file-result-state" role="status">暂无查找结果</p><ol id="file-results" aria-label="相对路径结果"></ol>
       </section>
+      <section class="content-search" aria-labelledby="content-search-heading">
+        <div class="section-heading"><h2 id="content-search-heading">正文关键字检索</h2></div>
+        <p id="content-search-state" role="status">暂无正文检索结果</p>
+        <ol id="content-search-results" aria-label="正文命中片段"></ol>
+      </section>
       <section class="file-excerpt" aria-labelledby="excerpt-heading">
         <div class="section-heading"><h2 id="excerpt-heading">文件内容摘录</h2></div>
         <p id="file-excerpt-meta" role="status">暂无正文摘录</p>

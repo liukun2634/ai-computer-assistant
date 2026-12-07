@@ -26,7 +26,18 @@ try {
   const page = await created
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  for (const name of ['index.html', '01-computer-status.html', '02-file-search.html', '03-file-excerpt.html', '04-trace-eval.html', '05-context-memory.html', '06-protocol-streaming.html', '07-mcp-and-ops.html']) {
+  const pageNames = [
+    'index.html',
+    '01-computer-status.html',
+    '02-file-search.html',
+    '03-file-excerpt.html',
+    '04-trace-eval.html',
+    '05-context-memory.html',
+    '06-protocol-streaming.html',
+    '07-mcp-and-ops.html',
+    '08-retrieval-packaging.html',
+  ]
+  for (const name of pageNames) {
     assert.ok(existsSync(join(docs, name)), `Missing static page: ${name}`)
     const url = pathToFileURL(join(docs, name)).href
     await page.goto(url)
@@ -37,7 +48,26 @@ try {
       snippets: [...document.querySelectorAll('code[data-source]')].map(code => ({ file: code.dataset.source, text: code.textContent })),
       sections: [...document.querySelectorAll('main h2')].map(heading => heading.id || heading.closest('section[id]')?.id),
       toc: [...document.querySelectorAll('.page-toc a')].map(link => link.hash.slice(1)),
+      hasArticle: Boolean(document.querySelector('article')),
+      hasProgressBar: Boolean(document.querySelector('.reading-progress .reading-progress-bar')),
+      preCount: document.querySelectorAll('article pre').length,
+      copyButtonCount: document.querySelectorAll('article .copy-button').length,
+      pagerPrev: document.querySelector('.chapter-pager .pager-prev')?.getAttribute('href') ?? null,
+      pagerNext: document.querySelector('.chapter-pager .pager-next')?.getAttribute('href') ?? null,
+      unfocusableTables: [...document.querySelectorAll('.table-scroll')].filter(el => el.getAttribute('tabindex') !== '0').length,
+      hasBackToTop: Boolean(document.querySelector('.back-to-top')),
     }))
+    assert.equal(audit.unfocusableTables, 0, `Unfocusable .table-scroll in ${name}`)
+    assert.equal(audit.hasBackToTop, true, `Missing back-to-top button in ${name}`)
+    if (audit.hasArticle) {
+      assert.equal(audit.hasProgressBar, true, `Missing reading progress bar in ${name}`)
+      assert.equal(audit.copyButtonCount, audit.preCount, `Copy button count mismatch in ${name}`)
+      const chapterIdx = pageNames.indexOf(name)
+      assert.equal(audit.pagerPrev, chapterIdx > 1 ? pageNames[chapterIdx - 1] : null, `Unexpected pager prev in ${name}`)
+      assert.equal(audit.pagerNext, chapterIdx < pageNames.length - 1 ? pageNames[chapterIdx + 1] : null, `Unexpected pager next in ${name}`)
+    } else {
+      assert.equal(audit.hasProgressBar, false, `Unexpected reading progress bar on non-article page ${name}`)
+    }
     for (const link of audit.links) {
       const target = new URL(link)
       if (target.protocol !== 'file:') continue
@@ -49,19 +79,21 @@ try {
     }
     assert.ok(audit.sections.every(section => audit.toc.includes(section)), `Incomplete TOC: ${name}`)
     for (const snippet of audit.snippets) {
-      const chapterDir = name.startsWith('07-')
-        ? ['chapter-07']
-        : name.startsWith('06-')
-          ? ['chapter-06']
-          : name.startsWith('05-')
-            ? ['chapter-05']
-            : name.startsWith('04-')
-              ? ['chapter-04']
-              : name.startsWith('03-')
-                ? ['chapter-03']
-                : name.startsWith('02-')
-                  ? ['chapter-02']
-                  : []
+      const chapterDir = name.startsWith('08-')
+        ? ['chapter-08']
+        : name.startsWith('07-')
+          ? ['chapter-07']
+          : name.startsWith('06-')
+            ? ['chapter-06']
+            : name.startsWith('05-')
+              ? ['chapter-05']
+              : name.startsWith('04-')
+                ? ['chapter-04']
+                : name.startsWith('03-')
+                  ? ['chapter-03']
+                  : name.startsWith('02-')
+                    ? ['chapter-02']
+                    : []
       const snapshot = snippet.file.endsWith('.json')
         ? join(docs, 'code', ...chapterDir, snippet.file)
         : join(docs, 'code', ...chapterDir, `${snippet.file}.txt`)
@@ -85,17 +117,22 @@ try {
         assert.ok(await image.evaluate(async element => { await element.decode(); return element.complete && element.naturalWidth > 0 }))
         assert.ok(await image.isVisible())
       }
-      if (name.startsWith('02-') || name.startsWith('03-') || name.startsWith('04-') || name.startsWith('05-') || name.startsWith('06-') || name.startsWith('07-')) {
+      if (name === 'index.html' && (width === 390 || width === 1440)) {
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+        await page.screenshot({ path: join(artifacts, `index-${width}.png`) })
+      }
+      if (name.startsWith('02-') || name.startsWith('03-') || name.startsWith('04-') || name.startsWith('05-') || name.startsWith('06-') || name.startsWith('07-') || name.startsWith('08-')) {
         await page.locator('h1').scrollIntoViewIfNeeded()
         await page.screenshot({ path: join(artifacts, `chapter-${name.slice(0, 2)}-${width}.png`) })
       }
     }
     await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
     await page.waitForFunction(() => document.querySelector('.page-toc a:last-child').getAttribute('aria-current') === 'location')
+    await page.waitForFunction(() => document.documentElement.scrollHeight - window.innerHeight <= 480 || !document.querySelector('.back-to-top').hidden)
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
-    await page.waitForFunction(() => document.querySelectorAll('.page-toc [aria-current]').length === 0)
+    await page.waitForFunction(() => document.querySelectorAll('.page-toc [aria-current]').length === 0 && document.querySelector('.back-to-top').hidden)
     pages++
-    console.log(`PASS ${name}: local links, TOC, excerpts, visible images; 320 / 390 / 1440 widths.`)
+    console.log(`PASS ${name}: local links, TOC, excerpts, enhancements, visible images; 320 / 390 / 1440 widths.`)
   }
   assert.equal(errors.length, 0, errors.join('\n'))
   console.log(`PASS ${pages} static pages; no external model requested.`)

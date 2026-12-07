@@ -2,7 +2,7 @@
 
 跟着编程 Agent，从查询一次内存开始，做出自己的桌面助手，再沿着实际代码理解工具调用与 Agent 优化。
 
-可以先跟着做出功能，也可以停下来深挖原理。当前支持 CPU/内存只读采集、一次授权目录内的文件名查找、本任务搜索命中路径的受控 UTF-8 正文摘录、白名单脱敏 Trace 与离线确定性 Eval、主进程内存多轮上下文管理（工具配对原子裁剪、跨轮文件任务隐私隔离、历史状态时间戳标注与附带历史发送前原生确认）、协议无关内部模型下的 OpenAI Chat Completions / Responses API 双协议适配与安全流式缓冲（`ASSISTANT_API_MODE` / `ASSISTANT_STREAM`），以及零依赖 JSON-RPC 2.0 over stdio 的外部 MCP 客户端隔离治理与 6 项发布前只读体检（默认关闭内置只读演示服务 `ASSISTANT_MCP_DEMO=false`，开启后仍受 `mcp__` 命名空间隔离、最小环境变量白名单、三次原生审批、8 KiB 截断与跨轮会话脱敏约束，配合 `npm --prefix source run check:preflight` 核对版本、锁定依赖、构建产物、模板留空、许可证与配置语法）。本地查找默认不调用模型；AI 文件任务与外部 MCP 任务互斥并分别经三次原生确认。接下来计划探索桌面打包与按需检索扩展；每章交代自己的起点，可以单独阅读。
+可以先跟着做出功能，也可以停下来深挖原理。全系列共 8 章，当前已完结全部主线：支持 CPU/内存只读采集、一次授权目录内的文件名查找、受控按需正文关键字检索（`search_file_content`）与命中文件精读摘录（`read_file_excerpt`）引文闭环、白名单脱敏 Trace 与 21 场景离线确定性 Eval、主进程内存多轮上下文管理（工具配对原子裁剪、跨轮隐私隔离、历史状态时间戳标注与附带历史发送前原生确认）、协议无关内部模型下的 OpenAI Chat Completions / Responses API 双协议适配与安全流式缓冲（`ASSISTANT_API_MODE` / `ASSISTANT_STREAM`）、零依赖 JSON-RPC 2.0 over stdio 的外部 MCP 客户端隔离治理（默认关闭内置只读演示服务 `ASSISTANT_MCP_DEMO=false`）与 6 项发布前只读体检（`check:preflight`），以及白名单桌面分发打包、第三方许可证归集与防篡改校验（`package:bundle` / `--verify`）。本地查找默认不调用模型；AI 文件任务与外部 MCP 任务互斥并分别经三次原生确认。每章交代自己的起点与验证边界，可以单独阅读。
 
 ## 阅读入口
 
@@ -14,9 +14,10 @@
 - [第五章：多轮上下文与记忆管理](docs/05-context-memory.html)
 - [第六章：协议适配与流式响应](docs/06-protocol-streaming.html)
 - [第七章：MCP 外部工具与交付运维](docs/07-mcp-and-ops.html)
+- [第八章：按需正文检索与桌面分发打包](docs/08-retrieval-packaging.html)
 - [源码说明](source/README.md)
 
-七章包含分步需求、代码讲解和实际测试截图。第一章（`472736a`）、第二章（`511b72d`）、第三章（`a7381b8`）、第四章（`a6727d1`）、第五章（`a5a7bb4`）与第六章（`e508eb6`）快照均保持独立冻结基线，当前源码已进入第七章。已验证 68 项 Node 单元测试、29 项 Electron 桌面检查、6 项交付前只读体检、18 场景确定性离线 Eval（含 5 项对照实验与 7 类探针 53 份原始 Trace 0 泄露审计）、真实 CPU/内存采集、合成文件查找与受控正文摘录、可恢复错误自纠、多轮上下文原子裁剪与跨轮隐私隔离、本机 HTTP 4 种协议/流式组合 SDK 一致性与断流/取消处理，以及内置只读演示 MCP 子进程握手、故障 fail-closed 回收与三次原生审批；没有调用外部真实模型、付费 API 或第三方线上 MCP 服务，也尚未制作正式签名安装包。
+八章包含分步需求、代码讲解和实际测试截图；文档站采用纯本地中文阅读排版与轻量渐进增强交互（阅读进度条、代码/提示词一键复制、文末章节翻页与响应式目录），零外部字体或 CDN 依赖。前七章快照（`472736a`、`511b72d`、`a7381b8`、`a6727d1`、`a5a7bb4`、`e508eb6`、`730e56b`）均保持独立只读冻结基线，当前源码对应第八章。已验证 75 项 Node 单元测试、31 项 Electron 桌面检查、6 项交付前只读体检、10 文件可复现分发包校验、21 场景确定性离线 Eval（含 6 项对照实验与 8 类探针 62 份原始 Trace 0 泄露审计）、真实 CPU/内存采集、合成文件名查找/按需正文检索与受控正文摘录、可恢复错误自纠、多轮上下文原子裁剪与跨轮隐私隔离、本机 HTTP 4 种协议/流式组合 SDK 一致性与断流/取消处理，以及内置只读演示 MCP 子进程握手、故障 fail-closed 回收与三次原生审批；没有调用外部真实模型、付费 API 或第三方线上 MCP 服务，分发包为可复现未签名目录结构，不是已签名 `.exe` 安装器。
 
 ## 本地运行
 
@@ -28,6 +29,8 @@ npm --prefix source run typecheck
 npm --prefix source test
 npm --prefix source run test:desktop
 npm --prefix source run check:preflight
+npm --prefix source run package:bundle
+node source/scripts/package-bundle.mjs --verify
 node source/scripts/eval-agent.ts
 node source/scripts/eval-agent.ts --check
 node source/scripts/replay-chapter.ts
@@ -37,11 +40,12 @@ node source/scripts/snapshot-chapter-04.mjs --check
 node source/scripts/snapshot-chapter-05.mjs --check
 node source/scripts/snapshot-chapter-06.mjs --check
 node source/scripts/snapshot-chapter-07.mjs --check
+node source/scripts/snapshot-chapter-08.mjs --check
 node source/tests/site.mjs
 npm --prefix source start
 ```
 
-先使用“状态采集”或选择练习目录后“本地查找”，无需模型凭据。模型与开关配置（含 `ASSISTANT_API_MODE=chat|responses`、`ASSISTANT_STREAM=false|true` 与默认关闭的 `ASSISTANT_MCP_DEMO=false|true`）、发送的数据及可能费用见[源码说明](source/README.md)。文件查找只枚举名称与元数据，正文摘录只读本任务已搜索命中的有限 UTF-8 行区间（单文件 <= 1 MiB，单次 <= 80 行且 <= 8 KiB），不修改文件；内置演示 MCP 服务仅提供只读 `runtime_info` 工具且默认关闭；敏感名过滤是有限防线，结果达到限制会标记不完整或已截断。
+先使用“状态采集”或选择练习目录后“本地查找”，无需模型凭据。模型与开关配置（含 `ASSISTANT_API_MODE=chat|responses`、`ASSISTANT_STREAM=false|true` 与默认关闭的 `ASSISTANT_MCP_DEMO=false|true`）、发送的数据及可能费用见[源码说明](source/README.md)。文件名查找只枚举名称与元数据，按需正文检索仅扫描有限 UTF-8 文本文件（深度 <= 6、最多 50 文件、单文件 <= 256 KiB、最多 10 条命中、2,400 字符载荷、5 秒截止），正文摘录只读本任务搜索或正文检索已命中的有限 UTF-8 行区间（单文件 <= 1 MiB，单次 <= 80 行且 <= 8 KiB），不修改文件；内置演示 MCP 服务仅提供只读 `runtime_info` 工具且默认关闭；敏感名过滤是有限防线，结果达到限制会标记不完整或已截断。
 
 ## 项目结构
 
@@ -57,6 +61,7 @@ ai-computer-assistant/
         05-context-memory.html
         06-protocol-streaming.html
         07-mcp-and-ops.html
+        08-retrieval-packaging.html
         assets/
         code/
     source/

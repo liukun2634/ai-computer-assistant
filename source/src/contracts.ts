@@ -57,7 +57,7 @@ export type TokenUsage =
 
 export type TraceSpanKind = 'model' | 'tool' | 'approval' | 'recovery' | 'terminal'
 export type TraceSpanOutcome = 'ok' | 'recoverable_error' | 'declined' | 'error' | 'cancelled'
-export type TraceToolName = 'get_system_status' | 'search_files' | 'read_file_excerpt' | 'mcp_tool'
+export type TraceToolName = 'get_system_status' | 'search_files' | 'read_file_excerpt' | 'search_file_content' | 'mcp_tool'
 export type TraceFinishReason = 'stop' | 'tool_calls' | 'refusal' | 'other'
 export type TaskMode = 'status_direct' | 'local_search' | 'model_chat' | 'model_files' | 'model_mcp'
 
@@ -139,6 +139,7 @@ export type TaskResult = {
   session?: import('./session.ts').SessionSnapshot
   snapshot?: SystemStatus
   search?: import('./file-search.ts').SearchResult
+  contentSearch?: import('./content-search.ts').ContentSearchResult
   excerpt?: import('./file-excerpt.ts').FileExcerpt
   mcp?: McpOutputSummary
 }

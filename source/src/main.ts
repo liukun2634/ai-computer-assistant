@@ -11,6 +11,7 @@ import type { ModelConfig } from './model.ts'
 import { parseApiMode, parseStreamFlag } from './protocol.ts'
 import type { ApiMode, Message } from './protocol.ts'
 import { collectSystemStatus } from './system-status.ts'
+import { formatContentSearchConfirmDetail, searchFileContent } from './content-search.ts'
 import { formatExcerptConfirmDetail, readFileExcerpt } from './file-excerpt.ts'
 import { normalizeSearchRoot, parseSearchQuery, searchFiles } from './file-search.ts'
 import { SessionStore } from './session.ts'
@@ -386,6 +387,11 @@ app.whenReady().then(async () => {
           for (const path of searchResult.paths) allowedPaths.add(path)
           return searchResult
         },
+        searchContent: async (query, currentSignal) => {
+          const contentResult = await searchFileContent(root, query, currentSignal)
+          for (const match of contentResult.matches) allowedPaths.add(match.path)
+          return contentResult
+        },
         readExcerpt: async (args, currentSignal) => {
           if (excerptCount >= 2) throw new TaskError('单次任务最多读取两次文件摘录。', 'budget_exhausted')
           const excerptResult = await readFileExcerpt(root, allowedPaths, args, currentSignal)
@@ -394,7 +400,9 @@ app.whenReady().then(async () => {
         },
         confirmOutput: (output, currentSignal) => output.kind === 'search'
           ? confirmSend(`回传查找结果：${target}`, `以下相对路径及计数将发送给模型；文件名是不可信数据。拒绝将停止本次任务。\n${JSON.stringify(output.data, null, 2)}`, currentSignal)
-          : confirmSend(`回传文件正文摘录：${target}`, formatExcerptConfirmDetail(output.data), currentSignal),
+          : output.kind === 'content_search'
+            ? confirmSend(`回传正文检索片段：${target}`, formatContentSearchConfirmDetail(output.data), currentSignal)
+            : confirmSend(`回传文件正文摘录：${target}`, formatExcerptConfirmDetail(output.data), currentSignal),
       }, trace, context && context.includedTurns > 0 ? context.messages : undefined)
       signal.throwIfAborted()
       if (!useSession) return result

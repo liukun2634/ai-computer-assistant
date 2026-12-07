@@ -27,8 +27,9 @@
         <a href="05-context-memory.html"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
         <a href="06-protocol-streaming.html"><span class="nav-number">06</span><span class="nav-text">协议适配与流式响应<small class="nav-concept">Protocol Adapter · 流式组装与取消边界</small></span></a>
         <a href="07-mcp-and-ops.html" aria-current="page"><span class="nav-number">07</span><span class="nav-text">MCP 外部工具与交付运维<small class="nav-concept">MCP Stdio Client · 隔离治理与发布自检</small></span></a>
-        <p class="nav-heading">接下来探索</p>
-        <span class="nav-planned">桌面打包与按需检索扩展 <small>待更新</small></span>
+        <a href="08-retrieval-packaging.html"><span class="nav-number">08</span><span class="nav-text">按需正文检索与桌面分发打包<small class="nav-concept">Grounded Retrieval · 引文边界与分发打包</small></span></a>
+        <p class="nav-heading">系列状态</p>
+        <span class="nav-status-note">系列已完结 8 章主线，前七章快照只读冻结，第八章对应当前最新源码。</span>
         <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
       </nav>
     </details>
@@ -55,6 +56,7 @@
           <p>Model Context Protocol（MCP）给出的解法是把“工具提供方”解耦成独立进程，用标准 JSON-RPC 2.0 协议动态发现与调用工具。但一旦把外部进程接进自己的 Agent，信任边界就变了：内置工具的代码、参数校验和权限范围全在我们手里，而外部 MCP 服务由另一个进程运行——它可能暴露几十个冗余工具、声明一个与内置工具同名的 <code>get_system_status</code>、在工具描述或返回值里夹带诱导指令、把父进程环境里的 <code>ASSISTANT_API_KEY</code> 顺手读走，甚至往标准输出打印一行 <code>console.log</code> 调试信息把协议流搅乱。</p>
           <p>这一章同时收拢两件事：第一，以<strong>零新增 npm 依赖</strong>实现一套严格的 JSON-RPC 2.0 over stdio 客户端（<code>src/mcp-client.ts</code>）与默认关闭的内置只读演示 Server（<code>scripts/mcp-demo-server.mjs</code>），用命名空间隔离、准入校验、最小环境变量白名单、三次原生审批、脱敏 Trace 与跨轮会话隔离把外部工具真正“关进笼子”；第二，补上交付前必须面对的运维自检（<code>scripts/preflight-check.mjs</code>），把版本基线、精确锁定稳定依赖、构建产物、配置模板留空、第三方许可证留存与环境变量语法放进 6 项只读体检。</p>
           <p>本章起点为第六章冻结基线（<code>e508eb6</code>）：前六章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>、<code>a5a7bb4</code>、<code>e508eb6</code>）的历史代码快照、报告与截图全部只读冻结，不被本轮覆盖。</p>
+          <p class="reading-note">本章快照、18 场景 Eval 报告与截图现已冻结于基线提交 <code>730e56b</code>，由 <code>node source/scripts/snapshot-chapter-07.mjs --check</code> 只读校验。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章：按需正文检索与桌面分发打包</a>。</p>
           <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 68 项 Node 单元测试、29 项 Electron 桌面检查、6 项交付体检与 18 场景离线 Eval 均基于本机 HTTP 模拟服务、内置只读演示 MCP 子进程、可控时钟与临时合成目录，不包含外部真实模型或第三方线上 MCP 服务实测。</p>
         </div>
 
@@ -564,7 +566,7 @@ npm --prefix source start</code></pre>
             <li><a href="code/chapter-07/src/mcp-client.ts.txt">src/mcp-client.ts 完整源码快照</a>：对照阅读零依赖 JSON-RPC 2.0 over stdio 生命周期、命名空间隔离、准入校验与 3,200 字符合法 JSON 预览截断实现。</li>
             <li><a href="code/chapter-07/scripts/preflight-check.mjs.txt">scripts/preflight-check.mjs 完整源码快照</a>：对照阅读 6 项交付前只读基线体检实现。</li>
           </ul>
-          <p><a href="06-protocol-streaming.html">回到第六章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+          <p><a href="06-protocol-streaming.html">回到第六章</a> · <a href="08-retrieval-packaging.html">继续阅读第八章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>

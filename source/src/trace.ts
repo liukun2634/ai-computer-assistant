@@ -17,7 +17,7 @@ import type {
 export const TRACE_SCHEMA_VERSION = 1 as const
 export const DEFAULT_TRACE_CAPACITY = 20
 
-const ALLOWED_TOOL_NAMES = new Set<TraceToolName>(['get_system_status', 'search_files', 'read_file_excerpt', 'mcp_tool'])
+const ALLOWED_TOOL_NAMES = new Set<TraceToolName>(['get_system_status', 'search_files', 'read_file_excerpt', 'search_file_content', 'mcp_tool'])
 const ALLOWED_FINISH_REASONS = new Set<TraceFinishReason>(['stop', 'tool_calls', 'refusal', 'other'])
 const ALLOWED_API_MODES = new Set<'chat' | 'responses'>(['chat', 'responses'])
 const ALLOWED_STOP_REASONS = new Set<StopReason>([
@@ -38,9 +38,11 @@ const ALLOWED_SPAN_NAMES = new Set<string>([
   'tool.get_system_status',
   'tool.search_files',
   'tool.read_file_excerpt',
+  'tool.search_file_content',
   'tool.mcp_tool',
   'approval.initial_send',
   'approval.search_output',
+  'approval.content_search_output',
   'approval.excerpt_output',
   'approval.mcp_call',
   'approval.mcp_output',

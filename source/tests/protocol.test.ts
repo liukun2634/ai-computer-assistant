@@ -142,8 +142,8 @@ test('toChatMessages, toResponsesRequest and tool mappers convert protocol-agnos
   const tools = modelTools(true)
   const chatTools = toChatTools(tools)
   const responsesTools = toResponsesTools(tools)
-  assert.deepEqual(chatTools.map(t => t.type === 'function' && t.function.name), ['get_system_status', 'search_files', 'read_file_excerpt'])
-  assert.deepEqual(responsesTools.map(t => t.name), ['get_system_status', 'search_files', 'read_file_excerpt'])
+  assert.deepEqual(chatTools.map(t => t.type === 'function' && t.function.name), ['get_system_status', 'search_files', 'read_file_excerpt', 'search_file_content'])
+  assert.deepEqual(responsesTools.map(t => t.name), ['get_system_status', 'search_files', 'read_file_excerpt', 'search_file_content'])
   assert.equal(responsesTools.every(t => t.type === 'function' && t.strict === true), true)
 
   const conversation: ConversationMessage[] = [

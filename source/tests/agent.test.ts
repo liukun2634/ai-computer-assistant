@@ -5,6 +5,7 @@ import type { FileTask, McpTask } from '../src/agent.ts'
 import type { ModelClient, ModelTurn, Message } from '../src/model.ts'
 import { RecoverableToolError, TaskCancelled, TaskError } from '../src/contracts.ts'
 import type { SystemStatus, TaskEvent } from '../src/contracts.ts'
+import type { ContentSearchResult } from '../src/content-search.ts'
 import type { FileExcerpt } from '../src/file-excerpt.ts'
 import type { McpCallResult, McpDiscoveredTool } from '../src/mcp-client.ts'
 import { toChatTools, toResponsesTools } from '../src/protocol.ts'
@@ -98,13 +99,15 @@ test('catalog schema and runtime tool sets agree; parse is stricter than schema'
     assert.deepEqual(toResponsesTools(definitions).map(tool => tool.name), availableTools(enabled).map(tool => tool.name))
   }
   assert.deepEqual(availableTools(false).map(tool => tool.name), ['get_system_status'])
-  assert.deepEqual(availableTools(true).map(tool => tool.name), ['get_system_status', 'search_files', 'read_file_excerpt'])
+  assert.deepEqual(availableTools(true).map(tool => tool.name), ['get_system_status', 'search_files', 'read_file_excerpt', 'search_file_content'])
   for (const args of ['{}', '{"query":"../file"}', '{"query":"file","root":"anything"}', '{"query":4}']) {
     assert.throws(() => parseToolCall('search_files', args))
   }
   assert.throws(() => parseToolCall('search_files', '{"query":"file"}', false))
   assert.throws(() => parseToolCall('read_file_excerpt', '{"path":"report.txt","startLine":1,"lineCount":5}', false))
+  assert.throws(() => parseToolCall('search_file_content', '{"query":"timeout"}', false))
   assert.deepEqual(parseToolCall('search_files', '{"query":"file"}').args, { query: 'file' })
+  assert.deepEqual(parseToolCall('search_file_content', '{"query":"timeout"}').args, { query: 'timeout' })
   assert.deepEqual(parseToolCall('read_file_excerpt', '{"path":"notes/report.txt","startLine":1,"lineCount":10}').args, {
     excerpt: { path: 'notes/report.txt', startLine: 1, lineCount: 10 },
   })
@@ -776,5 +779,151 @@ test('runAgent MCP tool round trip enforces pre-call and pre-output approvals an
     assert.equal(serializedTrace.includes('SECRET_MCP_ARG_5511'), false)
     assert.equal(serializedTrace.includes('SECRET_MCP_OUTPUT_7722'), false)
     assert.equal(serializedTrace.includes('demo-readonly'), false)
+  }
+})
+
+test('runAgent search_file_content -> read_file_excerpt -> answer enforces approval, supports decline, and keeps Trace zero-leak', async () => {
+  const sampleContentSearch: ContentSearchResult = {
+    query: 'request_timeout_ms',
+    matches: [
+      { path: 'config/service.ini', line: 2, snippet: 'request_timeout_ms=4500 # SECRET_SNIPPET_9911' },
+    ],
+    scannedFiles: 4,
+    skippedBinaryOrLarge: 1,
+    partial: false,
+    reasons: [],
+    ioErrors: 0,
+  }
+  const configExcerpt: FileExcerpt = {
+    path: 'config/service.ini',
+    startLine: 1,
+    endLine: 3,
+    totalLines: 3,
+    truncated: false,
+    reasons: [],
+    byteLength: Buffer.byteLength('[service]\nrequest_timeout_ms=4500 # SECRET_SNIPPET_9911\nlisten_port=8443', 'utf8'),
+    content: '[service]\nrequest_timeout_ms=4500 # SECRET_SNIPPET_9911\nlisten_port=8443',
+  }
+
+  // 1. Declining content_search approval stops before appending tool message or issuing round 2
+  {
+    const requests: Message[][] = []
+    const recorder = new TraceRecorder({ taskId: 'cs-decline-1', mode: 'model_files', now: () => 0 })
+    const files: FileTask = {
+      async search() { throw new Error('unexpected search_files') },
+      async searchContent() { return sampleContentSearch },
+      async readExcerpt() { throw new Error('unexpected read_file_excerpt') },
+      async confirmOutput(output) {
+        assert.equal(output.kind, 'content_search')
+        throw new TaskCancelled('已拒绝回传正文检索片段。', 'approval_declined')
+      },
+    }
+    await assert.rejects(
+      runAgent(
+        { taskId: 'cs-decline-1', text: '检索 request_timeout_ms 配置' },
+        scripted([
+          { content: null, calls: [{ id: 'cs-1', type: 'function', function: { name: 'search_file_content', arguments: '{"query":"request_timeout_ms"}' } }] },
+          { content: '不应到达的第二轮回答', calls: [] },
+        ], requests),
+        async () => snapshot,
+        new AbortController().signal,
+        () => {},
+        files,
+        recorder,
+      ),
+      error => error instanceof TaskCancelled && error.stopReason === 'approval_declined',
+    )
+    const trace = recorder.finish('cancelled', 'approval_declined')
+    assert.equal(requests.length, 1)
+    assert.equal(requests.flat().some(message => message.role === 'tool'), false)
+    assert.equal(trace.spans.some(span => span.name === 'approval.content_search_output' && span.outcome === 'declined'), true)
+    assert.equal(JSON.stringify(trace).includes('SECRET_SNIPPET_9911'), false)
+  }
+
+  // 2. Full search_file_content -> read_file_excerpt -> answer chain with Trace zero-leak
+  {
+    let now = 0
+    const requests: Message[][] = []
+    const events: TaskEvent[] = []
+    const confirmed: string[] = []
+    const recorder = new TraceRecorder({ taskId: 'cs-chain-1', mode: 'model_files', now: () => now })
+    const turns: ModelTurn[] = [
+      {
+        content: null,
+        finishReason: 'tool_calls',
+        usage: { status: 'available', promptTokens: 120, completionTokens: 20, totalTokens: 140 },
+        calls: [{ id: 'cs-call-1', type: 'function', function: { name: 'search_file_content', arguments: '{"query":"request_timeout_ms"}' } }],
+      },
+      {
+        content: null,
+        finishReason: 'tool_calls',
+        usage: { status: 'available', promptTokens: 185, completionTokens: 24, totalTokens: 209 },
+        calls: [{ id: 'cs-call-2', type: 'function', function: { name: 'read_file_excerpt', arguments: '{"path":"config/service.ini","startLine":1,"lineCount":3}' } }],
+      },
+      {
+        content: '已在 config/service.ini 第 2 行找到 request_timeout_ms=4500。',
+        finishReason: 'stop',
+        usage: { status: 'available', promptTokens: 240, completionTokens: 28, totalTokens: 268 },
+        calls: [],
+      },
+    ]
+    const files: FileTask = {
+      async search() { throw new Error('unexpected search_files') },
+      async searchContent(query) {
+        assert.equal(query, 'request_timeout_ms')
+        now += 35
+        return sampleContentSearch
+      },
+      async readExcerpt(args) {
+        assert.deepEqual(args, { path: 'config/service.ini', startLine: 1, lineCount: 3 })
+        now += 25
+        return configExcerpt
+      },
+      async confirmOutput(output) {
+        confirmed.push(output.kind)
+        now += 150
+      },
+    }
+    const result = await runAgent(
+      { taskId: 'cs-chain-1', text: '检索 request_timeout_ms 配置并读取所在行' },
+      { async next(messages) { requests.push(structuredClone(messages)); now += 90; return turns.shift()! } },
+      async () => snapshot,
+      new AbortController().signal,
+      event => events.push(event),
+      files,
+      recorder,
+    )
+    const trace = recorder.finish(result.state, result.stopReason ?? 'completed')
+    assert.equal(result.state, 'completed')
+    assert.deepEqual(result.contentSearch, sampleContentSearch)
+    assert.deepEqual(result.excerpt, configExcerpt)
+    assert.equal(result.search, undefined)
+    assert.deepEqual(confirmed, ['content_search', 'excerpt'])
+    assert.equal(requests.length, 3)
+    const answerEvent = events.at(-1)!
+    assert.equal(answerEvent.stage, 'answer')
+    assert.ok(answerEvent.message.includes('正文检索结果'))
+    assert.ok(answerEvent.message.includes('文件正文摘录'))
+    assert.deepEqual(
+      trace.spans.map(span => `${span.kind}:${span.name}:${span.outcome}`),
+      [
+        'model:model.turn:ok',
+        'tool:tool.search_file_content:ok',
+        'approval:approval.content_search_output:ok',
+        'model:model.turn:ok',
+        'tool:tool.read_file_excerpt:ok',
+        'approval:approval.excerpt_output:ok',
+        'model:model.turn:ok',
+        'terminal:task.terminal:ok',
+      ],
+    )
+    const csSpan = trace.spans.find(span => span.name === 'tool.search_file_content')
+    assert.equal(csSpan?.toolName, 'search_file_content')
+    assert.deepEqual(csSpan?.meta, { resultCount: 1, scannedEntries: 4, partial: false })
+    assert.deepEqual(trace.totalsMs, { model: 270, tool: 60, approval: 300, recovery: 0 })
+    const serializedTrace = JSON.stringify(trace)
+    for (const forbidden of ['config/service.ini', 'request_timeout_ms', 'SECRET_SNIPPET_9911']) {
+      assert.equal(serializedTrace.includes(forbidden), false, `Trace leaked: ${forbidden}`)
+    }
   }
 })

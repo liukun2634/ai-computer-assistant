@@ -118,7 +118,7 @@ export async function readFileExcerpt(
   signal.throwIfAborted()
   const segments = validateRelativePath(args.path)
   if (!allowedPaths.has(args.path)) {
-    throw new TaskError('只能读取本任务 search_files 已返回的相对路径。', 'invalid_tool_call')
+    throw new TaskError('只能读取本任务 search_files 或 search_file_content 已返回的相对路径。', 'invalid_tool_call')
   }
   if (!Number.isInteger(args.startLine) || args.startLine < 1) {
     throw new RecoverableToolError('INVALID_LINE_RANGE', 'startLine 必须是大于等于 1 的整数。')

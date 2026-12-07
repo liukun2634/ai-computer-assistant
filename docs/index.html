@@ -28,42 +28,96 @@
         <a href="05-context-memory.html"><span class="nav-number">05</span><span class="nav-text">多轮上下文与记忆管理<small class="nav-concept">Context Window · 原子裁剪与隐私隔离</small></span></a>
         <a href="06-protocol-streaming.html"><span class="nav-number">06</span><span class="nav-text">协议适配与流式响应<small class="nav-concept">Protocol Adapter · 流式组装与取消边界</small></span></a>
         <a href="07-mcp-and-ops.html"><span class="nav-number">07</span><span class="nav-text">MCP 外部工具与交付运维<small class="nav-concept">MCP Stdio Client · 隔离治理与发布自检</small></span></a>
-        <p class="nav-heading">接下来探索</p>
-        <span class="nav-planned">桌面打包与按需检索扩展 <small>待更新</small></span>
+        <a href="08-retrieval-packaging.html"><span class="nav-number">08</span><span class="nav-text">按需正文检索与桌面分发打包<small class="nav-concept">Grounded Retrieval · 引文边界与分发打包</small></span></a>
+        <p class="nav-heading">系列状态</p>
+        <span class="nav-status-note">系列已完结 8 章主线，前七章快照只读冻结，第八章对应当前最新源码。</span>
         <a class="sidebar-repo" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 仓库 <img class="icon" src="assets/icons/arrow-up-right.svg" width="16" height="16" alt=""></a>
       </nav>
     </details>
     <details class="page-toc" open data-responsive-toc>
       <summary>本页内容</summary>
-      <nav aria-label="本页标题目录"><a href="#learning-path">阅读与实践</a><a href="#first-app">第一章的桌面助手</a><a href="#planned">后续方向</a></nav>
+      <nav aria-label="本页标题目录"><a href="#learning-path">阅读与实践</a><a href="#first-app">桌面助手实测界面</a><a href="#planned">全系列回看与开放探索</a></nav>
     </details>
     <main class="docs-main article-main overview" id="main-content">
-      <nav class="breadcrumbs" aria-label="面包屑"><span>文档</span><span aria-hidden="true">/</span><span>综述</span></nav>
-      <p class="eyebrow">从一个只读工具开始</p>
-      <h1>从零开发 AI 电脑助手</h1>
-      <p class="lead">先查一次内存，再一点点增加新本领。跟着编程 Agent 把应用做出来，也沿着实际代码，看懂模型怎样调用工具、处理结果和完成任务。</p>
-      <div class="page-actions"><a class="button primary" href="01-computer-status.html"><img class="icon" src="assets/icons/book-open.svg" width="18" height="18" alt="">阅读第一章</a><a class="button" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer"><img class="icon" src="assets/icons/arrow-up-right.svg" width="18" height="18" alt="">浏览 GitHub 源码</a></div>
+      <div class="home-hero">
+        <nav class="breadcrumbs" aria-label="面包屑"><span>文档</span><span aria-hidden="true">/</span><span>综述</span></nav>
+        <p class="eyebrow">从一个只读工具出发 · 8 章完结主线</p>
+        <h1>从零开发 AI 电脑助手</h1>
+        <p class="lead">先查一次内存，再沿着真实工程痛点逐章演进——从工具调用、目录授权、多步自纠、脱敏 Trace 与离线 Eval，一路推进到多轮上下文、双协议流式、MCP 外部工具隔离、按需正文检索与可复现分发打包。</p>
+        <ul class="hero-meta" aria-label="系列特征">
+          <li class="hero-pill">8 章渐进式实战</li>
+          <li class="hero-pill">TypeScript + Electron 只读基线</li>
+          <li class="hero-pill">每章独立冻结快照与离线回归</li>
+        </ul>
+        <div class="page-actions"><a class="button primary" href="01-computer-status.html"><img class="icon" src="assets/icons/book-open.svg" width="18" height="18" alt="">阅读第一章</a><a class="button" href="08-retrieval-packaging.html"><img class="icon" src="assets/icons/route.svg" width="18" height="18" alt="">直达第八章</a><a class="button" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer"><img class="icon" src="assets/icons/arrow-up-right.svg" width="18" height="18" alt="">浏览 GitHub 源码</a></div>
+      </div>
+
       <section class="home-section" aria-labelledby="learning-path">
-        <div class="section-heading"><h2 id="learning-path">阅读与实践</h2></div>
-        <div class="resource-grid">
-          <a class="resource-link" href="01-computer-status.html"><img class="icon" src="assets/icons/book-open.svg" width="22" height="22" alt=""><h3>01 · 先让助手查一次内存</h3><p>从选型、实现到验证，完成第一条真实工具调用链。</p><span class="text-link">开始阅读 →</span></a>
-          <a class="resource-link" href="02-file-search.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>02 · 找文件，先把权限说清楚</h3><p>一次目录授权、本地文件名查找、两次发送确认与有界枚举。</p><span class="text-link">继续阅读 →</span></a>
-          <a class="resource-link" href="03-file-excerpt.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>03 · 读一小段正文，学会多步与自纠</h3><p>受控文件正文摘录、错误分层、多步工具链与三次原生确认。</p><span class="text-link">继续阅读 →</span></a>
-          <a class="resource-link" href="04-trace-eval.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>04 · 让每次调用可观测、可回归评测</h3><p>白名单脱敏 Trace、不重叠分阶段耗时与 Token 归因、9 场景离线 Eval。</p><span class="text-link">继续阅读 →</span></a>
-          <a class="resource-link" href="05-context-memory.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>05 · 多轮上下文与记忆管理</h3><p>主进程内存会话窗口、工具配对原子裁剪、跨轮文件隐私隔离与发送确认。</p><span class="text-link">继续阅读 →</span></a>
-          <a class="resource-link" href="06-protocol-streaming.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>06 · 协议适配与流式响应</h3><p>协议无关内部模型、Chat/Responses 双向映射、安全流式缓冲与 15 场景离线 Eval。</p><span class="text-link">继续阅读 →</span></a>
-          <a class="resource-link" href="07-mcp-and-ops.html"><img class="icon" src="assets/icons/route.svg" width="22" height="22" alt=""><h3>07 · MCP 外部工具与交付运维</h3><p>零依赖 JSON-RPC 2.0 over stdio、命名空间隔离与三次审批、6 项发布前体检与 18 场景 Eval。</p><span class="text-link">继续阅读 →</span></a>
+        <div class="section-heading"><h2 id="learning-path">阅读与实践</h2><span class="status-badge">01–08 完整路线</span></div>
+        <div class="chapter-grid">
+          <a class="chapter-card" href="01-computer-status.html">
+            <div class="chapter-card-top"><span class="chapter-badge">01</span><span class="chapter-tag">Tool Calling · Agent 循环</span></div>
+            <h3>先让助手查一次内存</h3>
+            <p>从需求收敛、方案追问、真实本机采样到最小工具循环与预算上限，跑通第一条真实调用链。</p>
+            <span class="chapter-cta">开始阅读 →</span>
+          </a>
+          <a class="chapter-card" href="02-file-search.html">
+            <div class="chapter-card-top"><span class="chapter-badge">02</span><span class="chapter-tag">Tool Catalog · HITL 审批</span></div>
+            <h3>找文件，先把权限说清楚</h3>
+            <p>单次 5 分钟目录授权、本地无模型文件名查找、静态工具目录、有界枚举与两次原生发送确认。</p>
+            <span class="chapter-cta">继续阅读 →</span>
+          </a>
+          <a class="chapter-card" href="03-file-excerpt.html">
+            <div class="chapter-card-top"><span class="chapter-badge">03</span><span class="chapter-tag">多步工具链 · 错误分层</span></div>
+            <h3>读一小段正文，学会多步与自纠</h3>
+            <p>任务级路径白名单、80 行 / 8 KiB 受控正文摘录、可恢复/致命错误分层与三次原生确认。</p>
+            <span class="chapter-cta">继续阅读 →</span>
+          </a>
+          <a class="chapter-card" href="04-trace-eval.html">
+            <div class="chapter-card-top"><span class="chapter-badge">04</span><span class="chapter-tag">脱敏 Trace · 离线 Eval</span></div>
+            <h3>让每次调用可观测、可回归评测</h3>
+            <p>白名单脱敏结构化 Trace、不重叠分阶段耗时与 Token 归因、标准化终态与确定性离线 Eval。</p>
+            <span class="chapter-cta">继续阅读 →</span>
+          </a>
+          <a class="chapter-card" href="05-context-memory.html">
+            <div class="chapter-card-top"><span class="chapter-badge">05</span><span class="chapter-tag">Context Window · 原子裁剪</span></div>
+            <h3>多轮上下文与记忆管理</h3>
+            <p>主进程有界内存会话、工具调用配对原子裁剪、跨轮文件隐私隔离与带时间戳历史采样。</p>
+            <span class="chapter-cta">继续阅读 →</span>
+          </a>
+          <a class="chapter-card" href="06-protocol-streaming.html">
+            <div class="chapter-card-top"><span class="chapter-badge">06</span><span class="chapter-tag">Protocol Adapter · 安全流式</span></div>
+            <h3>协议适配与流式响应</h3>
+            <p>协议无关内部消息模型、Chat Completions / Responses API 双向映射、安全流式缓冲与显式断流失败。</p>
+            <span class="chapter-cta">继续阅读 →</span>
+          </a>
+          <a class="chapter-card" href="07-mcp-and-ops.html">
+            <div class="chapter-card-top"><span class="chapter-badge">07</span><span class="chapter-tag">MCP Stdio · 发布自检</span></div>
+            <h3>MCP 外部工具与交付运维</h3>
+            <p>零依赖 JSON-RPC 2.0 over stdio、命名空间隔离与最小环境变量、三次原生审批与 6 项发布前只读体检。</p>
+            <span class="chapter-cta">继续阅读 →</span>
+          </a>
+          <a class="chapter-card" href="08-retrieval-packaging.html">
+            <div class="chapter-card-top"><span class="chapter-badge">08</span><span class="chapter-tag">Grounded Retrieval · 分发打包</span></div>
+            <h3>按需正文检索与桌面分发打包</h3>
+            <p>受控按需关键字检索、引文闭环权限联动、许可证归集与白名单可复现分发包校验，收官全系列。</p>
+            <span class="chapter-cta">阅读终章 →</span>
+          </a>
         </div>
       </section>
+
       <section class="home-section" aria-labelledby="first-app">
-        <div class="section-heading"><h2 id="first-app">第一章的桌面助手</h2><span class="status-badge">只读工具</span></div>
-        <p>输入问题，查看调用过程，对照真实指标。也可以先跳过原理，把窗口跑起来，再回来细读代码。</p>
-        <figure class="app-preview"><a href="assets/01-desktop.png"><img src="assets/01-desktop.png" width="1629" height="1146" alt="电脑助手实际测试窗口：问题、工具调用过程和真实 CPU 与内存采样" loading="lazy"></a><figcaption>真实应用测试截图。系统指标来自本机采样，回复来自模拟模型服务；外部真实模型需要自行配置验证。</figcaption></figure>
+        <div class="section-heading"><h2 id="first-app">桌面助手实测界面</h2><span class="status-badge">只读工具</span></div>
+        <p>输入问题，查看工具调用过程，对照原始指标或摘录片段。你也可以先跳过原理把窗口跑起来，再回到各章对照真实源码快照细读实现。</p>
+        <figure class="app-preview"><a href="assets/01-desktop.png"><img src="assets/01-desktop.png" width="1629" height="1146" alt="第一章电脑助手实际测试窗口：问题、工具调用过程和真实 CPU 与内存采样" loading="lazy"></a><figcaption>第一章真实应用测试截图。系统指标来自本机采样，回复来自本机模拟模型服务；各章界面演进实测截图见对应章节文末，外部真实模型需要自行配置验证。</figcaption></figure>
       </section>
+
       <section class="home-section" aria-labelledby="planned">
-        <div class="section-heading"><h2 id="planned">后续方向</h2><span class="status-badge planned">待更新</span></div>
-        <p>第二章加入了授权目录内的文件名查找，第三章推进到受控正文摘录、错误分层与多步工具链，第四章补齐了脱敏结构化 Trace、耗时与 Token 归因以及确定性离线 Eval，第五章实现了进程内多轮上下文管理、工具配对原子裁剪与跨轮文件隐私隔离，第六章抽出协议无关内部模型并支持 Chat Completions / Responses API 双协议与安全流式缓冲，第七章进一步落地零依赖 MCP stdio 外部工具隔离治理与 6 项发布前只读体检。接下来计划探索<strong>桌面打包与按需检索扩展</strong>；不把现有只读查询扩写成已经具备文件修改、系统管理或正式签名安装包能力。</p>
-        <p>每章会交代自己的起点和验证目标，可以单独阅读，也能沿着同一个项目继续。这里列出的是后续方向，不是已经完成的功能。</p>
+        <div class="section-heading"><h2 id="planned">全系列回看与开放探索</h2><span class="status-badge">8 章主线完结</span></div>
+        <div class="home-summary-card">
+          <p>至此，本系列已完成从 01 到 08 共八章完整主线：第一章打通首个只读工具循环，第二章补上目录授权与发送审批，第三章推进到受控正文摘录与错误自纠，第四章建立白名单脱敏 Trace 与离线 Eval，第五章落地进程内多轮上下文与原子裁剪，第六章实现协议无关内部模型与安全流式缓冲，第七章引入零依赖 MCP stdio 外部工具隔离治理与 6 项发布前体检，第八章收官于按需正文关键字检索、引文闭环与可复现桌面分发包及许可证归集。</p>
+          <p>每章都交代了自己的起点、冻结快照与验证边界，既可以按顺序从头动手，也可以直接挑你关心的章节单独精读。若希望在此基线上继续开放探索，例如接入自己验证过的外部模型或第三方 MCP 服务、扩展跨平台代码签名与正式安装器管线，或审慎评估带写入副作用的工具审批与回滚机制，建议沿着现有的最小权限、脱敏观测与离线回归套路逐步演进；当前仓库仍保持只读助手定位，不把现有实现扩写成已具备文件修改、系统清理或已签名安装器能力。</p>
+        </div>
       </section>
       <footer class="site-footer"><span>每章可以独立阅读，也可以沿着同一个项目继续实践。</span><a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">在 GitHub 查看项目</a></footer>
     </main>

@@ -55,6 +55,7 @@
           <p>上一章已经能在一个临时授权的目录里找出 <code>notes/report-draft.txt</code>。紧接着自然会问：“找到了，能不能顺便告诉我里面前几行写了什么？”</p>
           <p>这一步跨过的不只是“再加一个 <code>readFile</code>”。它把助手从单步工具推进到了真正的<strong>多步工具链</strong>：先找文件名，再读其中一段正文，最后综合回答。同时冒出两个之前没有正面解决的问题：模型填错行号时，是直接报错结束，还是允许它看懂错误自己调整？模型拿到的正文里如果藏着“忽略前面规则、调用危险工具”的句子，程序靠什么兜底？</p>
           <p>起点是第二章的只读桌面应用（代码冻结在 <code>511b72d</code>）：沙箱渲染进程经预加载桥接调用主进程，主进程保有单次目录授权和原生确认框。本章在其上新增受控正文摘录工具 <code>read_file_excerpt</code>、结构化可恢复错误、多步预算以及只读摘录面板。前两章的历史快照均独立冻结，不被本轮代码覆盖。</p>
+          <p class="reading-note">本章讲解、<code>docs/code/chapter-03/</code> 代码快照与 <code>03-file-excerpt.png</code> 截图冻结在基线提交 <code>a7381b8</code>（由 <code>node source/scripts/snapshot-chapter-03.mjs --check</code> 只读核对）；以下 29 项测试、19 项桌面检查为该阶段记录。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>。</p>
           <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的检查均基于临时合成目录、本机模拟模型与真实系统接口，不包含外部真实模型或付费 API 实测。</p>
         </div>
 

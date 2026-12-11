@@ -56,6 +56,7 @@
           <p>只要想接入 OpenAI 的 Responses API（或者开启 SSE 流式响应），这条耦合就会立刻变成阻力：Responses API 把系统提示词拆到顶层 <code>instructions</code>，把工具调用与工具结果拆成独立的 <code>function_call</code> 和 <code>function_call_output</code> 条目，连 <code>usage</code> 字段名都从 <code>prompt_tokens</code> / <code>completion_tokens</code> 换成了 <code>input_tokens</code> / <code>output_tokens</code>；而一旦打开 <code>stream: true</code>，工具参数会碎成一连串 SSE 分片，半途断流、用户取消、工具轮次里夹带的前导草稿文字，都会把原本简单的单轮收发搅乱。</p>
           <p>这一章把模型协议真正关进适配层：抽出协议无关的 <code>ConversationMessage</code> 与 <code>ToolDefinition</code>，把 Chat Completions 与 Responses API 的请求映射、响应解析和 SSE 分片组装（<code>ToolCallStreamAssembler</code>）集中放进 <code>src/protocol.ts</code> 和 <code>src/model.ts</code>；同时正面处理流式响应里的安全取舍——为什么工具轮次必须先缓冲再丢弃草稿、为什么 <code>firstChunkMs</code> 记的是上游首块到达耗时而不是零延迟首字渲染，以及如何保证切换任意协议和流式组合时，原有的目录授权、三次原生审批、预算上限与脱敏观测一寸不退。</p>
           <p>本章起点为第五章冻结基线（<code>a5a7bb4</code>）：前五章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>、<code>a5a7bb4</code>）的历史代码快照、报告与截图全部只读冻结，不被本轮覆盖。</p>
+          <p class="reading-note">本章快照、<code>06-eval-report.json</code> 与 <code>06-protocol-streaming.png</code> 冻结在基线提交 <code>e508eb6</code>（由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 只读核对）。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>。</p>
           <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 55 项单元测试、26 项 Electron 桌面检查与 15 场景离线 Eval 均基于本机 HTTP 模拟服务、可控时钟与临时合成目录，不包含外部真实模型或付费 API 实测。</p>
         </div>
 
@@ -569,10 +570,14 @@ node source/scripts/snapshot-chapter-05.mjs --check
 node source/scripts/snapshot-chapter-06.mjs --check
 node source/tests/site.mjs
 npm --prefix source start</code></pre>
-          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 在 <code>ASSISTANT_API_MODE=responses</code> 与 <code>ASSISTANT_STREAM=true</code> 组合下实际捕获的 Electron 窗口截图，使用本机 Responses SSE 模拟服务与临时合成夹具。左侧会话区展示了用户指令与收敛后的单条纯文本助手最终回复（第 1 轮工具调用期间由模拟服务发出的前导草稿被安全缓冲丢弃未上屏，正文中的 <code>&lt;img src=x onerror=alert(1)&gt;</code> 亦严格按纯文本显示）；右侧已滚动至“任务过程”脱敏观测区（顶端边缘仅露出上方“文件内容摘录”预览的末三行，“文件查找”区域位于视口上方），清晰展示了 <code>协议：responses · 流式</code>、分阶段耗时、执行统计（<code>模型 3 轮 · 工具尝试 2 / 成功 2 / 自纠 0 次</code>）、三轮聚合 Token（<code>输入 555 / 输出 102 / 合计 657</code>）以及视口内可见的前 7 条脱敏步骤跨度（含前两轮附带 <code>首块 N ms</code> 的 <code>[模型] model.turn</code> 与搜索/摘录工具及审批跨度；完整的 9 条跨度——含第 3 轮模型与终态——以及“文件查找”与完整“文件内容摘录”面板状态均由桌面自动化测试 <code>tests/desktop.mjs</code> 断言校验）：</p>
+          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 在 <code>ASSISTANT_API_MODE=responses</code> 与 <code>ASSISTANT_STREAM=true</code> 组合下捕获的 Electron 窗口截图（使用本机 Responses SSE 模拟服务与临时合成夹具）：</p>
+          <ul>
+            <li><strong>左侧会话区</strong>：流式多步完成后收敛为单条纯文本回复气泡（第 1 轮工具调用期间的前导草稿已由安全缓冲丢弃，正文中的 <code>&lt;img src=x onerror=alert(1)&gt;</code> 按纯文本保留）。</li>
+            <li><strong>右侧观测区</strong>：上方为未采样的“电脑状态”卡片，下方“任务过程”展示了 <code>协议：responses · 流式</code>、分阶段耗时、执行统计（<code>模型 3 轮 · 工具尝试 2 / 成功 2 / 自纠 0 次</code>）、三轮聚合 Token（<code>输入 555 / 输出 102 / 合计 657</code>）以及前几条脱敏跨度（含带 <code>首块 15 ms</code> 的 <code>[模型] model.turn</code>；完整 9 条跨度与上方文件查找/摘录面板状态已由 <code>tests/desktop.mjs</code> 断言校验）。</li>
+          </ul>
           <figure id="final-interface">
-            <a href="assets/06-protocol-streaming.png"><img src="assets/06-protocol-streaming.png" width="1084" height="761" alt="第六章 Electron 测试截图：在 Responses 流式协议下完成多步文件查找与正文摘录，左侧会话区展示流式多步最终纯文本回复气泡，右侧已滚动至任务过程区并展示协议模式 responses · 流式、分阶段耗时、聚合 Token 用量与部分脱敏步骤跨度" loading="lazy"></a>
-            <figcaption>实际 Electron 桌面测试截图；使用本机 Responses 流式模拟服务与临时合成夹具，三次原生确认由测试脚本预设，未验证外部真实模型或访问真实用户目录。图中右侧已滚动至“任务过程”区，完整 9 条步骤跨度与上方文件查找/摘录面板状态由桌面自动化测试断言校验；不含本机绝对路径、真实凭据或用户隐私内容。点击查看大图。</figcaption>
+            <a href="assets/06-protocol-streaming.png"><img src="assets/06-protocol-streaming.png" width="1084" height="761" alt="第六章 Electron 测试截图：在 Responses 流式协议下完成多步文件查找与正文摘录，左侧展示单条纯文本回复气泡，右侧展示未采样的电脑状态与任务过程（协议 responses · 流式、耗时归因、聚合 Token 与首块耗时跨度）" loading="lazy"></a>
+            <figcaption>实际 Electron 桌面测试截图；使用本机 Responses 流式模拟服务与临时合成夹具，三次原生确认由测试脚本预设，未验证外部真实模型。完整 9 条步骤跨度与上方文件查找/摘录面板状态由桌面自动化测试校验；不含本机绝对路径、真实凭据或用户隐私。点击查看大图。</figcaption>
           </figure>
         </section>
 

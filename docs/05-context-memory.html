@@ -56,6 +56,7 @@
           <p>原因并不神秘：前几章为了守住任务隔离，每一次调用 <code>runAgent</code> 都从干净的 <code>['system', 'user']</code> 重新开始。可如果为了“连贯”而简单把所有历史消息一股脑塞进数组、超长了再随手 <code>slice(-N)</code>，很快就会捅出三个更麻烦的工程坑：<strong>协议层把 <code>assistant(tool_calls)</code> 和 <code>tool</code> 切散导致接口报错、安全层把上一次一次性授权的文件名与正文顺带泄给后续普通对话、语义层把十分钟前的旧内存指标当成当下实时状态。</strong></p>
           <p>这一章围绕这三件事展开：在主进程建立仅驻留内存的有界 <code>SessionStore</code>；实现工具配对校验与协议级原子组裁剪（<code>validateToolPairing</code> / <code>pruneProtocolMessages</code>）；用 <code>fileTaskRedacted</code> 与带时间戳的 <code>[历史采样 @ ...]</code> 守住跨轮隐私与时效边界；在真正附带历史外发前用原生弹窗把范围讲清楚，并把上下文计数脱敏写进 <code>TaskTrace</code> 与 12 场景离线 Eval。</p>
           <p>本章起点为第四章冻结基线（<code>a6727d1</code>）：前三章的工具权限与第四章的脱敏观测约束全部保持不变；前四章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>）的历史代码快照、报告与截图均独立只读校验，不被覆盖。</p>
+          <p class="reading-note">本章快照、<code>05-eval-report.json</code> 与 <code>05-context-memory.png</code> 冻结在基线提交 <code>a5a7bb4</code>（由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 只读核对）。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>。</p>
           <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 46 项单元测试、24 项 Electron 桌面检查与 12 场景离线 Eval 均基于可控时钟、临时合成目录与本机模拟模型，不包含外部真实模型或付费 API 实测。</p>
         </div>
 
@@ -480,10 +481,10 @@ node source/scripts/snapshot-chapter-04.mjs --check
 node source/scripts/snapshot-chapter-05.mjs --check
 node source/tests/site.mjs
 npm --prefix source start</code></pre>
-          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 实际捕获的 Electron 窗口截图，使用本机模拟模型与合成夹具。左侧完整记录了多轮上下文路径：先勾选“多轮会话记忆”查询电脑状态（写入第 1 轮），随后追问“刚才记录的总内存是多少？”——第一次在原生弹窗点“取消”时立即返回“已拒绝发送”（0 次模型请求、不污染会话），第二次同意后带入带时间戳的历史采样上下文完成回答，输入框上方同步显示当前内存会话计数与“清空会话”按钮；右侧观测面板则展示了 <code>上下文 1 轮（裁剪 0，约 158 字符）</code> 与 <code>approval.initial_send → model.turn → task.terminal</code> 三条脱敏跨度：</p>
+          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 实际捕获的 Electron 窗口截图（使用本机模拟模型与合成夹具）。左侧完整展示了多轮上下文路径：先勾选“多轮会话记忆”查询电脑状态，再追问“刚才记录的总内存是多少？”——首次拒绝确认弹窗时立即返回“已拒绝发送”（0 请求、不污染会话），再次同意后带入带时间戳的历史采样完成回答，底部同步显示 <code>当前会话：2 轮 · 约 220 字符（仅内存，关窗即清空）</code> 与“清空会话”按钮；右侧展示了首轮真实采样的“电脑状态”卡片与“任务过程”摘要顶部（完整上下文计数 <code>上下文 1 轮（裁剪 0，约 158 字符）</code> 与 3 条脱敏跨度位于滚动视口下方，已由 <code>tests/desktop.mjs</code> 断言校验）：</p>
           <figure id="final-interface">
-            <a href="assets/05-context-memory.png"><img src="assets/05-context-memory.png" width="1069" height="1038" alt="第五章 Electron 测试截图：勾选多轮会话记忆完成状态查询与追问，展示拒绝发送保护、内存会话轮次计数、清空会话按钮以及右侧带上下文计数的脱敏观测面板" loading="lazy"></a>
-            <figcaption>实际 Electron 桌面测试截图；使用本机模拟模型与合成夹具，原生确认框由测试脚本预设，系统指标来自测试机实时只读采样。未验证外部真实模型或访问真实用户文件目录，图中不含本机绝对路径或真实用户内容。点击查看大图。</figcaption>
+            <a href="assets/05-context-memory.png"><img src="assets/05-context-memory.png" width="1069" height="1038" alt="第五章 Electron 测试截图：勾选多轮会话记忆完成状态查询与追问，展示拒绝发送保护、当前会话 2 轮计数、清空会话按钮，以及右侧电脑状态卡片与任务过程摘要" loading="lazy"></a>
+            <figcaption>实际 Electron 桌面测试截图；使用本机模拟模型与合成夹具，原生确认框由测试脚本预设，系统指标来自测试机实时只读采样。右侧完整上下文计数与脱敏跨度由桌面自动化测试校验；不含本机绝对路径或真实用户内容。点击查看大图。</figcaption>
           </figure>
         </section>
 

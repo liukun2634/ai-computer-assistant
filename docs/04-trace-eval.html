@@ -55,6 +55,7 @@
           <p>走到第三章，助手已经能串起三个只读工具（<code>get_system_status</code>、<code>search_files</code>、<code>read_file_excerpt</code>），还能在行号越界时自己修正参数。可只要改动一下提示词、预算或解析逻辑，很快就会遇到一个棘手问题：<strong>怎么知道新改动没有悄悄破坏旧约束？任务变慢了，究竟是慢在模型响应、文件遍历，还是慢在用户盯着确认弹窗看？</strong></p>
           <p>这一章不急着再添第四个工具，而是把地基补齐：在主进程建立<strong>白名单脱敏结构化 Trace</strong>、<strong>不重叠的分阶段耗时与 Token 归因</strong>、<strong>有限枚举的标准化结束原因（<code>StopReason</code>）</strong>，以及一套复用真实生产控制循环的<strong>确定性离线 Eval Harness</strong>。右侧任务过程面板也同步展示精简观测摘要，让每次运行的耗时、轮次、结束原因与 Token 状态一眼可查。</p>
           <p>起点是第三章冻结基线（<code>a7381b8</code>）：权限边界、单次目录授权、三次原生审批、<code>allowedPaths</code> 白名单与多步预算全部保持不变；前三章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>）的历史代码快照与截图均独立只读校验，不被覆盖。</p>
+          <p class="reading-note">本章讲解、<code>docs/code/chapter-04/</code> 快照、<code>04-eval-report.json</code> 与 <code>04-trace-eval.png</code> 冻结在基线提交 <code>a6727d1</code>（由 <code>node source/scripts/snapshot-chapter-04.mjs --check</code> 只读核对）。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>。</p>
           <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的单元测试、Electron 桌面检查与离线 Eval 均基于可控时钟、临时合成目录与本机模拟模型，不包含外部真实模型或付费 API 实测。</p>
         </div>
 
@@ -269,10 +270,10 @@ node source/scripts/snapshot-chapter-03.mjs --check
 node source/scripts/snapshot-chapter-04.mjs --check
 node source/tests/site.mjs
 npm --prefix source start</code></pre>
-          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 实际捕获的 Electron 窗口截图，使用临时合成目录与本机模拟模型。完成“查找 report 草稿并读取第 1 到 4 行正文摘录”多步任务后，右侧“任务过程”区直接展示了标准化结束原因（已完成）、总耗时与分阶段耗时、轮次与工具计数、三轮聚合 Token 用量（附“Token 不等于精确费用”提示），以及 9 条不含文件名或正文的脱敏步骤跨度：</p>
+          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 实际捕获的 Electron 窗口截图（使用临时合成目录与本机模拟模型）。完成“查找 report 草稿并读取第 1 到 4 行正文摘录”多步任务后，右侧“任务过程”区展示了标准化结束原因（已完成）、分阶段耗时归因、轮次与工具计数、三轮聚合 Token 用量（附“Token 不等于精确费用”提示），以及不含文件名或正文的脱敏步骤跨度列表（共 9 条，图中视口内可见前 4 条，其余跨度由 <code>tests/desktop.mjs</code> 断言校验）：</p>
           <figure id="final-interface">
-            <a href="assets/04-trace-eval.png"><img src="assets/04-trace-eval.png" width="1084" height="761" alt="第四章 Electron 测试截图：多步文件摘录完成后，右侧任务过程区展示已完成状态、分阶段耗时归因、聚合 Token 用量与 9 条脱敏步骤跨度" loading="lazy"></a>
-            <figcaption>实际 Electron 桌面测试截图；使用临时合成文件与本机模拟模型，三次原生确认由测试脚本预设。未访问真实用户目录或外部真实模型，脱敏跨度与界面均不含绝对路径或真实用户内容。点击查看大图。</figcaption>
+            <a href="assets/04-trace-eval.png"><img src="assets/04-trace-eval.png" width="1084" height="761" alt="第四章 Electron 测试截图：多步文件摘录完成后，右侧任务过程区展示已完成状态、分阶段耗时归因、聚合 Token 用量与前 4 条脱敏步骤跨度" loading="lazy"></a>
+            <figcaption>实际 Electron 桌面测试截图；使用临时合成文件与本机模拟模型，三次原生确认由测试脚本预设。右侧完整 9 条脱敏跨度由桌面自动化测试校验（视口内可见前 4 条）；不含绝对路径或真实用户内容。点击查看大图。</figcaption>
           </figure>
         </section>
 

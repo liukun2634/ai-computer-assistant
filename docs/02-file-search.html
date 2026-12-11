@@ -49,7 +49,7 @@
           <p>这一章的目标很具体：在用户刚刚选择的目录里，按文件名片段查找，展示有限的相对路径。不读正文，不全盘搜索，不让模型指定目录。知道文件名时直接本地查找；需要模型组织查询与回答时，才进入 AI 文件任务。</p>
           <p>起点是一个 TypeScript + Electron 小应用：沙箱窗口经预加载桥接调用主进程，主进程运行工具并访问模型。即使没有读过第一章，也只需先记住这条分工。最终代码在本文的局部快照中可直接对照；第一章原始 Agent 仍可独立回放。</p>
           <p class="reading-note">下列三组开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。文中的“测试通过”仅指实际运行的合成文件、模拟模型及系统采集检查，不代表外部真实模型已经验证。</p>
-          <p class="reading-note">本章讲解、<code>docs/code/chapter-02/</code> 代码快照与 <code>02-file-search.png</code> 截图冻结在基线提交 <code>511b72d</code>；以下 17 项测试、16 项桌面检查是该阶段记录。当前 <code>source/</code> 已进入<a href="03-file-excerpt.html">第三章的受控正文摘录与多步工具链</a>，<code>snapshot-chapter-02.mjs</code> 改为只读核对本章冻结哈希，不覆写历史证据。</p>
+          <p class="reading-note">本章讲解、<code>docs/code/chapter-02/</code> 代码快照与 <code>02-file-search.png</code> 截图冻结在基线提交 <code>511b72d</code>；以下 17 项测试、16 项桌面检查是该阶段记录。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>，<code>snapshot-chapter-02.mjs</code> 改为只读核对本章冻结哈希，不覆写历史证据。</p>
         </div>
 
         <section id="scope">

@@ -43,7 +43,7 @@
         <a href="#approval-trace-session">五、三次审批、脱敏 Trace 与会话隔离</a>
         <a href="#preflight-ops">六、交付运维与发布前自检</a>
         <a href="#eval-and-freeze">七、对比实验、18 场景 Eval 与冻结</a>
-        <a href="#run">八、运行命令、最终界面与全系列回看</a>
+        <a href="#run">八、运行命令、最终界面与阶段回看</a>
       </nav>
     </details>
     <main class="docs-main article-main" id="main-content">
@@ -504,12 +504,12 @@ export const MCP_TASK_REDACTED_ASSISTANT_NOTE = '[本轮外部 MCP 工具的参�
             <li><strong>第四章（<code>a6727d1</code>）</strong>：<code>docs/code/chapter-04/**</code>（27 份快照）、<code>04-eval-report.json</code> 与 <code>04-trace-eval.png</code> 由 <code>node source/scripts/snapshot-chapter-04.mjs --check</code> 只读核对哈希。</li>
             <li><strong>第五章（<code>a5a7bb4</code>）</strong>：<code>docs/code/chapter-05/**</code>（30 份快照）、<code>05-eval-report.json</code> 与 <code>05-context-memory.png</code> 由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 只读核对哈希。</li>
             <li><strong>第六章（<code>e508eb6</code>）</strong>：<code>docs/code/chapter-06/**</code>（34 份快照）、<code>06-eval-report.json</code> 与 <code>06-protocol-streaming.png</code> 在修改任何第七章源码前已先冻结，由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 只读核对哈希，绝不再被覆盖。</li>
-            <li><strong>第七章（当前）</strong>：39 份白名单源码/测试/脚本快照、<code>07-eval-report.json</code> 与 <code>07-mcp-ops.png</code> 独立保存在 <code>docs/code/chapter-07/</code> 和 <code>docs/assets/07-mcp-ops.png</code>，由 <code>node source/scripts/snapshot-chapter-07.mjs --check</code> 逐字节核对快照与截图并校验报告 JSON 合法性（报告确定性由 <code>node source/scripts/eval-agent.ts --check</code> 独立校验）。</li>
+            <li><strong>第七章（<code>730e56b</code>）</strong>：39 份白名单源码/测试/脚本快照、<code>07-eval-report.json</code> 与 <code>07-mcp-ops.png</code> 独立保存在 <code>docs/code/chapter-07/</code> 和 <code>docs/assets/07-mcp-ops.png</code>，现已冻结在基线 <code>730e56b</code>，由 <code>node source/scripts/snapshot-chapter-07.mjs --check</code> 只读核对哈希。</li>
           </ul>
         </section>
 
         <section id="run">
-          <h2>八、运行命令、最终界面与全系列回看</h2>
+          <h2>八、运行命令、最终界面与阶段回看</h2>
           <p>在 <code>source/.env</code> 中新增了 <code>ASSISTANT_MCP_DEMO</code> 开关，默认保持关闭（<code>false</code>）；仅当你希望体验内置只读演示 MCP 服务时将其设为 <code>true</code>（修改后重启应用生效；传入非法值会以 <code>config_error</code> 快速失败，绝不静默降级）：</p>
           <pre><code class="language-ini" data-source=".env.example">ASSISTANT_MODEL=
 ASSISTANT_BASE_URL=https://api.openai.com/v1
@@ -540,13 +540,17 @@ node source/scripts/snapshot-chapter-06.mjs --check
 node source/scripts/snapshot-chapter-07.mjs --check
 node source/tests/site.mjs
 npm --prefix source start</code></pre>
-          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 在 <code>ASSISTANT_MCP_DEMO=true</code> 下实际捕获的 Electron 窗口截图，使用本机 HTTP 模拟模型与真实通过 <code>ELECTRON_RUN_AS_NODE=1</code> 启动的内置只读演示 MCP 子进程。顶栏显示“已完成”状态与“状态采集 / 停止”按钮；左侧会话区展示了用户提问“调用内置只读演示 MCP 服务查看运行环境摘要”和模拟模型基于 <code>mcp__demo__runtime_info</code> 返回的答复，下方已勾选“多轮会话记忆”与“外部 MCP 工具”（右侧提示“已启用演示服务：demo（仅只读工具，默认需三次确认）”，“AI 文件任务”未勾选）并显示内存会话状态“当前会话：1 轮 · 约 47 字符（仅内存，关窗即清空）”及“清空会话”按钮；右侧已滚动至“外部 MCP 结果”区域（“文件查找”与“文件内容摘录”位于视口上方），自上而下肉眼可见：只读纯文本展示的 <code>demo/runtime_info（mcp__demo__runtime_info）· 143 字节 · 完整输出</code> 及其 JSON 摘要载荷、未采样的“电脑状态”卡片（各项指标为 <code>—</code>，来源“尚未采集”），以及“任务过程”观测摘要区（“已完成”状态徽章、总耗时与模型/工具/审批/自纠分阶段毫秒数、<code>协议：chat · 非流式</code>、<code>模型 2 轮 · 工具尝试 1 / 成功 1 / 自纠 0 次 · 上下文 0 轮</code>、聚合 Token <code>输入 325 / 输出 60 / 合计 385（Token 不等于精确费用）</code>）。视口最底端仅露出跨度列表的顶部边缘，各条脱敏跨度（含 <code>approval.initial_send</code>、<code>approval.mcp_call</code>、<code>tool.mcp_tool · 服务 demo</code>、<code>approval.mcp_output</code> 等）以及后续跨轮会话脱敏均由桌面自动化测试 <code>tests/desktop.mjs</code> 断言验证，未全部落在当前滚动视口内：</p>
+          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 在 <code>ASSISTANT_MCP_DEMO=true</code> 下捕获的 Electron 窗口截图（使用本机 HTTP 模拟模型与通过 <code>ELECTRON_RUN_AS_NODE=1</code> 启动的内置只读演示 MCP 子进程）：</p>
+          <ul>
+            <li><strong>左侧会话区</strong>：展示了基于 <code>mcp__demo__runtime_info</code> 返回的环境摘要答复；底部已勾选“多轮会话记忆”与“外部 MCP 工具（演示服务：demo）”（与“AI 文件任务”互斥），并显示 <code>当前会话：1 轮 · 约 47 字符（仅内存，关窗即清空）</code> 与“清空会话”按钮。</li>
+            <li><strong>右侧面板</strong>：依次展示空的“文件查找”与“文件内容摘录”区，以及只读纯文本渲染的<strong>“外部 MCP 结果”</strong>（<code>demo/runtime_info (mcp__demo__runtime_info) · 157 字节 · 完整输出</code> 及其 JSON 摘要载荷）；下方的“电脑状态”与“任务过程”脱敏跨度及跨轮脱敏状态位于滚动视口下方，已由 <code>tests/desktop.mjs</code> 断言校验。</li>
+          </ul>
           <figure id="final-interface">
-            <a href="assets/07-mcp-ops.png"><img src="assets/07-mcp-ops.png" width="1084" height="761" alt="第七章 Electron 测试截图：在 ASSISTANT_MCP_DEMO=true 下完成内置只读演示 MCP 工具调用，左侧展示会话消息、已勾选的多轮会话记忆与外部 MCP 工具复选框及“当前会话：1 轮 · 约 47 字符”计数，右侧滚动至外部 MCP 结果面板（143 字节完整输出）、未采样的电脑状态卡片与任务过程观测摘要区" loading="lazy"></a>
-            <figcaption>实际 Electron 桌面测试截图；使用本机模拟模型与真实内置只读演示 MCP 子进程（ELECTRON_RUN_AS_NODE=1），三次原生确认由测试脚本预设，未验证外部真实模型或第三方线上 MCP 服务。图中左侧可见会话消息、已勾选复选框与“当前会话：1 轮 · 约 47 字符”；右侧已滚动至“外部 MCP 结果”（143 字节完整输出），下方可见未采样的“电脑状态”卡片与“任务过程”汇总指标（单条脱敏跨度与后续跨轮脱敏由桌面自动化测试断言验证，未全部落在当前滚动视口内）；不含本机绝对路径、真实凭据或用户隐私内容。点击查看大图。</figcaption>
+            <a href="assets/07-mcp-ops.png"><img src="assets/07-mcp-ops.png" width="1084" height="761" alt="第七章 Electron 测试截图：在 ASSISTANT_MCP_DEMO=true 下完成内置只读演示 MCP 工具调用，左侧展示会话回复、已勾选的多轮会话记忆与外部 MCP 工具开关及 1 轮会话计数，右侧展示外部 MCP 结果面板（157 字节完整输出）" loading="lazy"></a>
+            <figcaption>实际 Electron 桌面测试截图；使用本机模拟模型与真实内置只读演示 MCP 子进程（ELECTRON_RUN_AS_NODE=1），三次原生确认由测试脚本预设，未验证外部真实模型或第三方线上 MCP 服务。右侧展示 157 字节完整只读输出，下方“任务过程”跨度与后续跨轮脱敏由桌面自动化测试校验；不含本机绝对路径、真实凭据或用户隐私。点击查看大图。</figcaption>
           </figure>
-          <h3>全系列 01–07 演进回看</h3>
-          <p>沿着这七章，我们没有一上来就堆砌框架概念，而是围绕同一个只读桌面应用，每次只引入一个真实痛点并把对应的工程边界写进代码与测试：</p>
+          <h3>阶段回看：01–07 演进脉络</h3>
+          <p>沿着前七章（后续第八章收官全系列），我们没有一上来就堆砌框架概念，而是围绕同一个只读桌面应用，每次只引入一个真实痛点并把对应的工程边界写进代码与测试：</p>
           <div class="table-scroll"><table><thead><tr><th>章节</th><th>核心工程问题</th><th>落地的 Agent 工程构件</th></tr></thead><tbody>
             <tr><td><a href="01-computer-status.html">01 · 先让助手查一次内存</a></td><td>让模型第一次调用真实本机只读工具，而不是凭空猜数据</td><td>Tool Calling 闭环、最小 Agent 循环、预算上限、沙箱与预加载隔离</td></tr>
             <tr><td><a href="02-file-search.html">02 · 找文件，先把权限说清楚</a></td><td>“只读”依然涉及隐私边界，如何约束目录范围与外发审批</td><td>静态 <code>toolCatalog</code>、单次 5 分钟目录授权、本地无模型查找、两次原生 HITL 审批与有界枚举</td></tr>
@@ -556,7 +560,7 @@ npm --prefix source start</code></pre>
             <tr><td><a href="06-protocol-streaming.html">06 · 协议适配与流式响应</a></td><td>切换模型接口与开启 SSE 流式时，如何不重写 Agent 且不泄露工具轮草稿</td><td>协议无关内部消息模型、Chat / Responses 双向映射、<code>ToolCallStreamAssembler</code> 安全缓冲与显式断流失败</td></tr>
             <tr><td><strong>07 · MCP 外部工具与交付运维</strong></td><td>接入外部工具进程时如何守住命名空间、凭据与数据边界，并把发布前基线做成自动体检</td><td>零依赖 JSON-RPC 2.0 over stdio、<code>mcp__</code> 命名空间与准入校验、最小子进程环境、三次审批与跨轮脱敏、6 项 <code>preflight-check.mjs</code></td></tr>
           </tbody></table></div>
-          <p class="reading-note">边界重申：这套七章实现是一个可完整运行、可离线确定性回归的<strong>开发态学习与工程实践项目</strong>，并非可直接面向终端用户分发的生产级商业软件；全部自动化验证均基于本机模拟模型与合成夹具，接入外部真实模型、第三方 MCP 服务或制作正式签名安装包前，仍需按目标环境单独完成验收与合规核查。</p>
+          <p class="reading-note">边界重申：这套截至第七章的实现是一个可完整运行、可离线确定性回归的<strong>开发态学习与工程实践项目</strong>，并非可直接面向终端用户分发的生产级商业软件；全部自动化验证均基于本机模拟模型与合成夹具，接入外部真实模型、第三方 MCP 服务或制作正式签名安装包前，仍需按目标环境单独完成验收与合规核查。</p>
         </section>
 
         <footer>

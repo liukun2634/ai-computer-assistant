@@ -41,15 +41,16 @@
     <main class="docs-main article-main overview" id="main-content">
       <div class="home-hero">
         <nav class="breadcrumbs" aria-label="面包屑"><span>文档</span><span aria-hidden="true">/</span><span>综述</span></nav>
-        <p class="eyebrow">从一个只读工具出发 · 8 章完结主线</p>
+        <p class="eyebrow">不套黑盒框架 · 从一个只读工具演进到完整工程闭环</p>
         <h1>从零开发 AI 电脑助手</h1>
-        <p class="lead">先查一次内存，再沿着真实工程痛点逐章演进——从工具调用、目录授权、多步自纠、脱敏 Trace 与离线 Eval，一路推进到多轮上下文、双协议流式、MCP 外部工具隔离、按需正文检索与可复现分发打包。</p>
+        <p class="lead">从“查询一次空闲内存”出发，沿着真实工程痛点逐章演进——亲手写通工具调用、单次目录授权、多步自纠、脱敏 Trace 与 21 场景离线 Eval、多轮上下文原子裁剪、双协议安全流式、零依赖 MCP 隔离治理，直到按需正文检索与可复现桌面分发打包。</p>
         <ul class="hero-meta" aria-label="系列特征">
-          <li class="hero-pill">8 章渐进式实战</li>
+          <li class="hero-pill">8 章主线完结</li>
+          <li class="hero-pill">零黑盒 Agent 框架</li>
           <li class="hero-pill">TypeScript + Electron 只读基线</li>
-          <li class="hero-pill">每章独立冻结快照与离线回归</li>
+          <li class="hero-pill">每章独立冻结快照 · 离线可复现</li>
         </ul>
-        <div class="page-actions"><a class="button primary" href="01-computer-status.html"><img class="icon" src="assets/icons/book-open.svg" width="18" height="18" alt="">阅读第一章</a><a class="button" href="08-retrieval-packaging.html"><img class="icon" src="assets/icons/route.svg" width="18" height="18" alt="">直达第八章</a><a class="button" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer"><img class="icon" src="assets/icons/arrow-up-right.svg" width="18" height="18" alt="">浏览 GitHub 源码</a></div>
+        <div class="page-actions"><a class="button primary" href="01-computer-status.html"><img class="icon" src="assets/icons/book-open.svg" width="18" height="18" alt="">从第一章开始</a><a class="button" href="08-retrieval-packaging.html"><img class="icon" src="assets/icons/route.svg" width="18" height="18" alt="">直达第八章收官</a><a class="button" href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer"><img class="icon" src="assets/icons/star.svg" width="18" height="18" alt="">GitHub 源码与 Star</a></div>
       </div>
 
       <section class="home-section" aria-labelledby="learning-path">
@@ -107,16 +108,16 @@
       </section>
 
       <section class="home-section" aria-labelledby="first-app">
-        <div class="section-heading"><h2 id="first-app">桌面助手实测界面</h2><span class="status-badge">只读工具</span></div>
-        <p>输入问题，查看工具调用过程，对照原始指标或摘录片段。你也可以先跳过原理把窗口跑起来，再回到各章对照真实源码快照细读实现。</p>
-        <figure class="app-preview"><a href="assets/01-desktop.png"><img src="assets/01-desktop.png" width="1629" height="1146" alt="第一章电脑助手实际测试窗口：问题、工具调用过程和真实 CPU 与内存采样" loading="lazy"></a><figcaption>第一章真实应用测试截图。系统指标来自本机采样，回复来自本机模拟模型服务；各章界面演进实测截图见对应章节文末，外部真实模型需要自行配置验证。</figcaption></figure>
+        <div class="section-heading"><h2 id="first-app">桌面助手实测界面</h2><span class="status-badge">只读 · 本地可跑</span></div>
+        <p>无需先配置模型 API Key，克隆后就能把桌面窗口跑起来体验本地只读能力；配置兼容模型后即可体验完整的工具调用、原生审批与脱敏观测。下面展示的是第八章收官形态（从<a href="01-computer-status.html#final-interface">第一章最小内存查询窗口</a>逐章演进）：</p>
+        <figure class="app-preview"><a href="assets/08-retrieval-packaging.png"><img src="assets/08-retrieval-packaging.png" width="1084" height="761" alt="第八章电脑助手实际测试窗口：左侧展示按正文关键词检索并精读配置引文的会话，右侧展示文件查找、正文关键字检索与纯文本内容摘录" loading="lazy"></a><figcaption>第八章 Electron 自动化测试实测截图（使用本机模拟模型与临时合成目录，不含本机绝对路径或用户隐私）。外部真实模型需自行配置验证；各章演进截图见对应章节文末。</figcaption></figure>
       </section>
 
       <section class="home-section" aria-labelledby="planned">
         <div class="section-heading"><h2 id="planned">全系列回看与开放探索</h2><span class="status-badge">8 章主线完结</span></div>
         <div class="home-summary-card">
-          <p>至此，本系列已完成从 01 到 08 共八章完整主线：第一章打通首个只读工具循环，第二章补上目录授权与发送审批，第三章推进到受控正文摘录与错误自纠，第四章建立白名单脱敏 Trace 与离线 Eval，第五章落地进程内多轮上下文与原子裁剪，第六章实现协议无关内部模型与安全流式缓冲，第七章引入零依赖 MCP stdio 外部工具隔离治理与 6 项发布前体检，第八章收官于按需正文关键字检索、引文闭环与可复现桌面分发包及许可证归集。</p>
-          <p>每章都交代了自己的起点、冻结快照与验证边界，既可以按顺序从头动手，也可以直接挑你关心的章节单独精读。若希望在此基线上继续开放探索，例如接入自己验证过的外部模型或第三方 MCP 服务、扩展跨平台代码签名与正式安装器管线，或审慎评估带写入副作用的工具审批与回滚机制，建议沿着现有的最小权限、脱敏观测与离线回归套路逐步演进；当前仓库仍保持只读助手定位，不把现有实现扩写成已具备文件修改、系统清理或已签名安装器能力。</p>
+          <p>全系列 8 章不是在堆砌框架名词，而是围绕同一个桌面只读助手，逐章落地五条可迁移到任何 Agent 项目的工程习惯：<strong>最小权限与单次作用域、可恢复与致命错误分层、人机回传前显式确认、白名单脱敏观测与 21 场景离线 Eval，以及先体检再按白名单打包交付</strong>。</p>
+          <p>每章都保留了独立冻结基线与验证边界，你可以按顺序动手，也可以按需跳读。如果想在此基线上继续探索——例如接入外部真实模型、连接第三方 MCP 服务、扩展跨平台代码签名与安装器，或审慎评估带写入副作用的审批与回滚——建议沿用现有约束逐步演进；当前仓库仍严格保持只读定位，不夸大为具备文件修改、清理或已签名安装器能力。</p>
         </div>
       </section>
       <footer class="site-footer"><span>每章可以独立阅读，也可以沿着同一个项目继续实践。</span><a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">在 GitHub 查看项目</a></footer>

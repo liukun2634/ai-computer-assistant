@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: source/package-lock.json
+      - name: Install dependencies
+        run: npm --prefix source ci
+      - name: Typecheck
+        run: npm --prefix source run typecheck
+      - name: Unit tests
+        run: npm --prefix source test
+      - name: Build Electron bundles
+        run: npm --prefix source run build
+      - name: Preflight checks
+        run: npm --prefix source run check:preflight
+      - name: Assemble and verify release bundle
+        run: |
+          npm --prefix source run package:bundle
+          node source/scripts/package-bundle.mjs --verify
+      - name: Deterministic offline eval check
+        run: node source/scripts/eval-agent.ts --check
+      - name: Replay chapter 01 and verify frozen chapter snapshots 02-07
+        run: |
+          node source/scripts/replay-chapter.ts
+          node source/scripts/snapshot-chapter-02.mjs --check
+          node source/scripts/snapshot-chapter-03.mjs --check
+          node source/scripts/snapshot-chapter-04.mjs --check
+          node source/scripts/snapshot-chapter-05.mjs --check
+          node source/scripts/snapshot-chapter-06.mjs --check
+          node source/scripts/snapshot-chapter-07.mjs --check

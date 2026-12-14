@@ -1,7 +1,23 @@
 # 从零开发 AI 电脑助手（AI Computer Assistant）
 
+<p align="center">
+  <strong>中文 · <a href="README_EN.md">English</a></strong>
+</p>
+
+<p align="center">
+  <a href="https://liukun2634.github.io/ai-computer-assistant/"><img src="https://img.shields.io/badge/在线阅读-8%20章完整文档站-17665B?style=flat-square" alt="在线阅读文档站"></a>
+  <a href="https://github.com/liukun2634/ai-computer-assistant/actions/workflows/ci.yml"><img src="https://github.com/liukun2634/ai-computer-assistant/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/liukun2634/ai-computer-assistant/actions/workflows/pages.yml"><img src="https://github.com/liukun2634/ai-computer-assistant/actions/workflows/pages.yml/badge.svg" alt="Deploy Docs to GitHub Pages"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-075FB8?style=flat-square" alt="Apache-2.0 License"></a>
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?style=flat-square" alt="Node.js >=22.18">
+</p>
+
 > **别只停留在玩具 Demo 和黑盒框架。**  
 > 跟着编程 Agent，从“查询一次电脑空闲内存”出发，用 8 章亲手演进出一款**权限可控、可观测、可离线评测**的 TypeScript + Electron 只读桌面助手。
+
+<p align="center">
+  <a href="https://liukun2634.github.io/ai-computer-assistant/"><strong>📖 立即在线阅读 8 章完整教程（GitHub Pages）→</strong></a>
+</p>
 
 <p align="center">
   <img src="docs/assets/08-retrieval-packaging.png" alt="AI 电脑助手第八章实测界面：左侧为按需正文检索与精读引文对话，右侧展示文件查找、正文关键字检索与纯文本内容摘录" width="880">
@@ -10,7 +26,7 @@
 
 ---
 
-## 为什么值得看（与普通 Agent 教程有什么不同）
+## 为什么值得 Star（与普通 Agent 教程有什么不同）
 
 - **不套黑盒框架，每一行控制流都透明**：手写有界 Agent 循环、静态工具目录、协议无关消息模型（Chat Completions / Responses API）、流式分片组装器与零依赖 MCP stdio 客户端，每一步都能直接对照真实源码。
 - **把安全与人机审批（HITL）写进运行时，而不是只写在提示词里**：单次 5 分钟目录授权、任务级路径白名单（`allowedPaths`）、默认取消的多级原生确认框、子进程最小白名单环境变量与跨轮会话脱敏，全部有负例测试守门。
@@ -19,23 +35,57 @@
 
 ---
 
-## 8 章实战路线（已完结）
+## 架构一览
 
-> **阅读提示**：`docs/` 是零外部依赖的纯本地 HTML 阅读站（内置阅读进度条、代码/提示词一键复制、响应式目录与章节翻页）。在 GitHub 直接点击 `.html` 文件会显示源码，建议**克隆仓库后用浏览器打开 `docs/index.html`**，或在 Fork 后开启 **GitHub Pages（`/docs`）** 在线阅读。
+```mermaid
+flowchart LR
+  UI["渲染进程 UI\n（沙箱 · 仅 textContent 渲染）"]
+  Bridge["Preload 桥接\n（contextBridge · 受限 IPC）"]
+  Main["Electron 主进程\n单次授权 · 三级原生审批\nSessionStore · TraceStore"]
+  Agent["Agent 控制循环\n预算上限 · 错误分层\n工具配对校验"]
+  Proto["双协议适配层\nChat / Responses API\n安全流式分片缓冲"]
+  Tools["内置只读工具集\n状态采集 · 文件名查找\n正文检索 · 受控摘录"]
+  MCP["零依赖 MCP 客户端\nJSON-RPC 2.0 over stdio\n最小环境 · 命名空间隔离"]
 
-| 章节 | 主题 | 核心 Agent 工程能力 | 快照基线 |
+  UI <--> Bridge <--> Main
+  Main --> Agent
+  Agent --> Proto
+  Agent --> Tools
+  Agent --> MCP
+```
+
+---
+
+## 6 个可直接复用的零依赖 TypeScript 核心模块
+
+即使你暂时没空通读全部 8 章，下面 6 个自包含模块也可以直接作为 Agent 工程参考源码收藏复用：
+
+| 核心模块 | 可直接复用的工程模式 |
+| :--- | :--- |
+| [`source/src/protocol.ts`](source/src/protocol.ts) | 协议无关内部消息模型、Chat Completions ↔ Responses API 双向映射、安全流式分片组装器 `ToolCallStreamAssembler`（64 KiB 限制、冲突/重名 ID 防御、工具轮前导草稿丢弃） |
+| [`source/src/mcp-client.ts`](source/src/mcp-client.ts) | 零依赖 JSON-RPC 2.0 over stdio MCP 客户端（协议 `2025-03-26`）、`mcp__<server>__<tool>` 命名空间隔离、最小子进程环境白名单与非 JSON 垃圾 fail-closed 杀进程 |
+| [`source/src/session.ts`](source/src/session.ts) | 工具调用配对校验（`validateToolPairing`）、协议级原子组裁剪（对比朴素 `slice(-N)` 反例）、有界内存 `SessionStore` 与跨轮隐私脱敏 |
+| [`source/src/trace.ts`](source/src/trace.ts) | 字段级白名单脱敏 `TraceRecorder`、单调时钟不重叠分阶段 Span（模型/工具/审批/自纠）与诚实 `TokenUsage`（缺失即标 `unavailable`，不伪造 `0`） |
+| [`source/src/content-search.ts`](source/src/content-search.ts) | 有界按需 UTF-8 正文关键字检索（`dev`/`ino` 防替换、二进制/超限跳过、Unicode 码点居中摘要、3,200 字符合法 JSON 审批预览截断） |
+| [`source/scripts/eval-agent.ts`](source/scripts/eval-agent.ts) | 21 场景确定性离线 Eval Harness + 6 项对照实验 + 8 类合成敏感探针覆盖 62 份原始 Trace 的 0 泄露审计 |
+
+---
+
+## 8 章实战路线（已完结 · 点击在线阅读）
+
+| 章节 | 主题（GitHub Pages 在线直达） | 核心 Agent 工程能力 | 快照基线 |
 | :---: | :--- | :--- | :---: |
-| 01 | **先让助手查一次内存** | Tool Calling 闭环、最小有界 Agent 循环、Electron 沙箱与 Preload 隔离 | `472736a` |
-| 02 | **找文件，先把权限说清楚** | 静态 `toolCatalog`、单次 5 分钟目录授权、本地无模型查找、两次原生确认与有界枚举 | `511b72d` |
-| 03 | **读一小段正文，学会多步与自纠** | 任务级 `allowedPaths` 白名单、80 行 / 8 KiB 受控 UTF-8 摘录、可恢复/致命错误分层与三次确认 | `a7381b8` |
-| 04 | **让每次调用可观测、可回归评测** | 白名单脱敏 `TraceRecorder`、不重叠分阶段耗时与 Token 归因、标准化 `StopReason` 与离线 Eval | `a6727d1` |
-| 05 | **多轮上下文与记忆管理** | 主进程内存 `SessionStore`、工具配对校验与原子组裁剪、跨轮文件脱敏与历史采样时间戳 | `a5a7bb4` |
-| 06 | **协议适配与流式响应** | 协议无关内部模型、Chat / Responses 双向映射、`ToolCallStreamAssembler` 安全缓冲与断流显式失败 | `e508eb6` |
-| 07 | **MCP 外部工具与交付运维** | 零依赖 JSON-RPC 2.0 over stdio、命名空间隔离与准入校验、三次原生审批与 6 项发布前只读体检 | `730e56b` |
-| 08 | **按需正文检索与桌面分发打包** | 受控按需 `search_file_content`、`allowedPaths` 引文闭环、`package:bundle` 白名单打包与许可证归集 | 当前最新 |
+| 01 | **[先让助手查一次内存](https://liukun2634.github.io/ai-computer-assistant/01-computer-status.html)** | Tool Calling 闭环、最小有界 Agent 循环、Electron 沙箱与 Preload 隔离 | `472736a` |
+| 02 | **[找文件，先把权限说清楚](https://liukun2634.github.io/ai-computer-assistant/02-file-search.html)** | 静态 `toolCatalog`、单次 5 分钟目录授权、本地无模型查找、两次原生确认与有界枚举 | `511b72d` |
+| 03 | **[读一小段正文，学会多步与自纠](https://liukun2634.github.io/ai-computer-assistant/03-file-excerpt.html)** | 任务级 `allowedPaths` 白名单、80 行 / 8 KiB 受控 UTF-8 摘录、可恢复/致命错误分层与三次确认 | `a7381b8` |
+| 04 | **[让每次调用可观测、可回归评测](https://liukun2634.github.io/ai-computer-assistant/04-trace-eval.html)** | 白名单脱敏 `TraceRecorder`、不重叠分阶段耗时与 Token 归因、标准化 `StopReason` 与离线 Eval | `a6727d1` |
+| 05 | **[多轮上下文与记忆管理](https://liukun2634.github.io/ai-computer-assistant/05-context-memory.html)** | 主进程内存 `SessionStore`、工具配对校验与原子组裁剪、跨轮文件脱敏与历史采样时间戳 | `a5a7bb4` |
+| 06 | **[协议适配与流式响应](https://liukun2634.github.io/ai-computer-assistant/06-protocol-streaming.html)** | 协议无关内部模型、Chat / Responses 双向映射、`ToolCallStreamAssembler` 安全缓冲与断流显式失败 | `e508eb6` |
+| 07 | **[MCP 外部工具与交付运维](https://liukun2634.github.io/ai-computer-assistant/07-mcp-and-ops.html)** | 零依赖 JSON-RPC 2.0 over stdio、命名空间隔离与准入校验、三次原生审批与 6 项发布前只读体检 | `730e56b` |
+| 08 | **[按需正文检索与桌面分发打包](https://liukun2634.github.io/ai-computer-assistant/08-retrieval-packaging.html)** | 受控按需 `search_file_content`、`allowedPaths` 引文闭环、`package:bundle` 白名单打包与许可证归集 | 当前最新 |
 
 <details>
-<summary>本地 HTML 文件快速路径（克隆后在浏览器打开）</summary>
+<summary>离线本地 HTML 文件路径（克隆后可直接用浏览器打开，零外部依赖）</summary>
 
 - [系列目录（`docs/index.html`）](docs/index.html)
 - [第一章：先让助手查一次内存](docs/01-computer-status.html)
@@ -126,9 +176,9 @@ ai-computer-assistant/
 
 ## 预览与发布到 GitHub Pages
 
-- **本地预览**：直接在浏览器打开 `docs/index.html`，无需安装文档依赖或启动静态服务器。
-- **GitHub Pages**：在仓库 **Settings → Pages** 中选择 **Deploy from a branch**，指定发布分支与 **/docs** 目录即可。全站资源均使用相对路径，无需构建步骤或额外 Actions。
-- **说明**：Pages 是否可启用及访问范围取决于你的 GitHub 账号方案与设置；静态站仅展示教程，不运行 Electron，也不会访问访问者的本机信息。
+- **在线阅读**：推送 `docs/` 到 `main` 后，由 [`.github/workflows/pages.yml`](.github/workflows/pages.yml) 自动部署至 [https://liukun2634.github.io/ai-computer-assistant/](https://liukun2634.github.io/ai-computer-assistant/)（在仓库 **Settings → Pages** 中将 Source 设为 **GitHub Actions** 即可生效）。
+- **本地离线预览**：直接在浏览器打开 `docs/index.html`，无需安装任何文档依赖或启动本地服务器。
+- **说明**：静态站仅展示教程与冻结源码快照，不运行 Electron，也不会访问访问者的本机信息。
 
 ---
 

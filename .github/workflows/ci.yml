@@ -31,7 +31,7 @@ jobs:
       - name: Canonicalize Windows TEMP and TMP paths
         shell: pwsh
         run: |
-          $realTemp = node -e "const fs = require('node:fs'), os = require('node:os'); process.stdout.write(fs.realpathSync(os.tmpdir()));"
+          $realTemp = node -e "const fs = require('node:fs'), os = require('node:os'); process.stdout.write(fs.realpathSync.native(os.tmpdir()));"
           "TEMP=$realTemp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "TMP=$realTemp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Unit tests

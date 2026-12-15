@@ -28,14 +28,15 @@ jobs:
         run: npm --prefix source run typecheck
       - name: Build Electron bundles
         run: npm --prefix source run build
-      - name: Canonicalize Windows TEMP and TMP paths
+      - name: Canonicalize Windows TEMP/TMP and warm PowerShell 5.1 metadata worker
         shell: pwsh
         run: |
           $realTemp = node -e "const fs = require('node:fs'), os = require('node:os'); process.stdout.write(fs.realpathSync.native(os.tmpdir()));"
           "TEMP=$realTemp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "TMP=$realTemp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command '$p = ($env:TEMP | ConvertTo-Json | ConvertFrom-Json); [int][System.IO.File]::GetAttributes($p) | Out-Null'
       - name: Unit tests
-        run: npm --prefix source test
+        run: npm --prefix source test -- --test-concurrency=1
       - name: Preflight checks
         run: npm --prefix source run check:preflight
       - name: Assemble and verify release bundle
@@ -67,9 +68,9 @@ jobs:
           const files = [...match[1].matchAll(/'([^']+)'/g)].map(m => m[1])
           assert.equal(files.length, 43, 'Expected 43 chapter 08 snapshot files')
           for (const file of files) {
-            assert.deepEqual(
-              readFileSync(join('docs/code/chapter-08', `${file}.txt`)),
-              readFileSync(join('source', file)),
+            assert.equal(
+              readFileSync(join('docs/code/chapter-08', `${file}.txt`), 'utf8').replaceAll('\r\n', '\n'),
+              readFileSync(join('source', file), 'utf8').replaceAll('\r\n', '\n'),
               `Chapter 08 snapshot mismatch: ${file}`,
             )
           }

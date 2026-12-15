@@ -94,7 +94,8 @@ document.addEventListener('load', scheduleScrollUpdate, true)
 scheduleScrollUpdate()
 
 // 6. Code block / Prompt toolbars + one-click Copy buttons (never mutates code[data-source].textContent)
-if (article) {
+const codeRoot = article ?? document.querySelector('main')
+if (codeRoot) {
   const liveRegion = document.createElement('div')
   liveRegion.className = 'sr-only'
   liveRegion.setAttribute('aria-live', 'polite')
@@ -183,7 +184,7 @@ if (article) {
     return button
   }
 
-  for (const pre of [...article.querySelectorAll('pre')]) {
+  for (const pre of [...codeRoot.querySelectorAll('pre')]) {
     const promptBox = pre.closest('.prompt')
     if (promptBox) {
       let labelBar = promptBox.querySelector(':scope > .prompt-label')
@@ -221,12 +222,14 @@ if (article) {
       sourceSpan.textContent = code.dataset.source
       meta.append(sourceSpan)
     }
-    toolbar.append(meta, createCopyButton(pre, '代码'))
-    pre.parentNode.insertBefore(wrapper, pre)
-    wrapper.append(toolbar, pre)
+      toolbar.append(meta, createCopyButton(pre, '代码'))
+      pre.parentNode.insertBefore(wrapper, pre)
+      wrapper.append(toolbar, pre)
+    }
   }
 
-  // 7. Auto-generate end-of-article Previous / Next chapter pager cards from sidebar order
+// 7. Auto-generate end-of-article Previous / Next chapter pager cards from sidebar order
+if (article) {
   const chapterLinks = [...document.querySelectorAll('.sidebar-content > a[href]')].filter(link =>
     Boolean(link.querySelector('.nav-number')),
   )

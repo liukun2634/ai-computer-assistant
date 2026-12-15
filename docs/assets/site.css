@@ -924,16 +924,16 @@ summary code {
 .reading-note {
   margin: 22px 0;
   padding: 12px 18px;
-  border-left: 3px solid var(--warm);
+  border-left: 3px solid var(--amber);
   border-radius: 0 6px 6px 0;
-  background: var(--warm-soft);
+  background: var(--amber-soft);
   color: var(--ink);
   font-size: 14px;
   line-height: 1.8;
 }
 
 .reading-note strong {
-  color: var(--warm);
+  color: var(--amber);
 }
 
 .request-flow {
@@ -958,11 +958,6 @@ figure {
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: 0 2px 10px rgba(37, 42, 39, 0.045);
-}
-
-figure[data-dialogue] {
-  max-width: 640px;
-  margin: 28px auto;
 }
 
 .app-preview {

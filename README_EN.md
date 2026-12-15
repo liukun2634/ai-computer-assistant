@@ -88,9 +88,11 @@ Even if you only want clean reference implementations for your own Agent project
 
 ## 30-Second Quick Start (No API Key Needed)
 
-Requires **Node.js >= 22.18**. Run from the repository root:
+Requires **Node.js >= 22.18**:
 
 ```bash
+git clone https://github.com/liukun2634/ai-computer-assistant.git
+cd ai-computer-assistant
 npm --prefix source ci
 npm --prefix source start
 ```
@@ -106,11 +108,13 @@ To connect OpenAI or compatible endpoints (`ASSISTANT_API_MODE=chat|responses`, 
 
 ```bash
 npm --prefix source run typecheck
+npm --prefix source run build
 npm --prefix source test
 npm --prefix source run test:desktop
 npm --prefix source run check:preflight
 npm --prefix source run package:bundle
 node source/scripts/package-bundle.mjs --verify
+node source/scripts/eval-agent.ts
 node source/scripts/eval-agent.ts --check
 node source/scripts/replay-chapter.ts
 node source/scripts/snapshot-chapter-02.mjs --check
@@ -119,8 +123,11 @@ node source/scripts/snapshot-chapter-04.mjs --check
 node source/scripts/snapshot-chapter-05.mjs --check
 node source/scripts/snapshot-chapter-06.mjs --check
 node source/scripts/snapshot-chapter-07.mjs --check
+node source/scripts/snapshot-chapter-08.mjs --check
 node source/tests/site.mjs
 ```
+
+> Note: `snapshot-chapter-08.mjs --check` also compares the synthetic Electron PNG byte-for-byte against a 100% DPI baseline; on HiDPI displays (e.g. 125%/150% scaling) or non-Windows font renderers, PNG byte counts will naturally differ while all 43 source snapshots match byte-for-byte.
 
 </details>
 

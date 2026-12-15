@@ -13,7 +13,7 @@
 </p>
 
 > **别只停留在玩具 Demo 和黑盒框架。**  
-> 跟着编程 Agent，从“查询一次电脑空闲内存”出发，用 8 章亲手演进出一款**权限可控、可观测、可离线评测**的 TypeScript + Electron 只读桌面助手。
+> 不套 LangChain 等重型封装，从最简单的“查一次电脑空闲内存”出发，用 8 章亲手写出一个**权限可控、可观测、可离线评测**的 TypeScript + Electron 只读桌面助手。
 
 <p align="center">
   <a href="https://liukun2634.github.io/ai-computer-assistant/"><strong>📖 立即在线阅读 8 章完整教程（GitHub Pages）→</strong></a>
@@ -104,9 +104,11 @@ flowchart LR
 
 ## 30 秒快速上手（无需模型 API Key）
 
-需要 **Node.js 22.18 或以上**。在仓库根目录运行：
+需要 **Node.js 22.18 或以上**。克隆仓库后直接运行（PowerShell / Bash 通用）：
 
-```powershell
+```bash
+git clone https://github.com/liukun2634/ai-computer-assistant.git
+cd ai-computer-assistant
 npm --prefix source ci
 npm --prefix source start
 ```
@@ -122,6 +124,7 @@ npm --prefix source start
 
 ```powershell
 npm --prefix source run typecheck
+npm --prefix source run build
 npm --prefix source test
 npm --prefix source run test:desktop
 npm --prefix source run check:preflight
@@ -140,7 +143,7 @@ node source/scripts/snapshot-chapter-08.mjs --check
 node source/tests/site.mjs
 ```
 
-已验证内容包括：75 项 Node 单元测试、31 项 Electron 桌面检查、6 项发布前只读体检、10 文件可复现分发包验真、21 场景离线确定性 Eval（含 6 项对照实验与 8 类敏感探针扫描 62 份原始 Trace 0 泄露审计），以及全站 9 页静态链接、代码摘录与三宽度布局校验。
+已验证内容包括：75 项 Node 单元测试、31 项 Electron 桌面检查、6 项发布前只读体检、10 文件可复现分发包验真、21 场景离线确定性 Eval（含 6 项对照实验与 8 类敏感探针扫描 62 份原始 Trace 0 泄露审计），以及全站 9 页静态链接、代码摘录与三宽度布局校验。注：`snapshot-chapter-08.mjs --check` 会同时逐字节比对 100% 缩放基线合成截图，在 125%/150% 等高分屏缩放或跨系统字体环境下 PNG 字节数存在差异属正常现象（CI 通过独立脚本逐字节校验全部 43 份源码快照）。
 
 </details>
 
@@ -158,13 +161,16 @@ node source/tests/site.mjs
 
 ```text
 ai-computer-assistant/
-├── README.md
+├── .github/workflows/             # CI 全链路回归校验与 GitHub Pages 自动部署
+├── LICENSE                        # Apache-2.0 开源许可证
+├── README.md                      # 中文总览与快速上手
+├── README_EN.md                   # English overview & quick start
 ├── docs/                          # 纯本地 HTML 教程阅读站（无需文档构建）
 │   ├── index.html                 # 系列首页（浏览器直接打开）
 │   ├── 01-computer-status.html    # 第 1–8 章正文
 │   ├── ...
 │   ├── 08-retrieval-packaging.html
-│   ├── assets/                    # 样式、交互脚本、实测截图与图标
+│   ├── assets/                    # 样式、交互脚本、各章 Electron 实测截图与图标
 │   └── code/                      # 第 1–8 章冻结源码快照与离线 Eval 报告
 └── source/                        # TypeScript + Electron 应用源码与完整测试套件
     ├── README.md

@@ -26,10 +26,10 @@ jobs:
         run: npm --prefix source ci
       - name: Typecheck
         run: npm --prefix source run typecheck
-      - name: Unit tests
-        run: npm --prefix source test
       - name: Build Electron bundles
         run: npm --prefix source run build
+      - name: Unit tests
+        run: npm --prefix source test
       - name: Preflight checks
         run: npm --prefix source run check:preflight
       - name: Assemble and verify release bundle
@@ -47,3 +47,49 @@ jobs:
           node source/scripts/snapshot-chapter-05.mjs --check
           node source/scripts/snapshot-chapter-06.mjs --check
           node source/scripts/snapshot-chapter-07.mjs --check
+      - name: Verify chapter 08 code snapshots and static docs references
+        shell: pwsh
+        run: |
+          @'
+          import assert from 'node:assert/strict'
+          import { existsSync, readFileSync } from 'node:fs'
+          import { dirname, join, resolve } from 'node:path'
+
+          const snapshotScript = readFileSync('source/scripts/snapshot-chapter-08.mjs', 'utf8')
+          const match = /const files = \[([\s\S]*?)\]/.exec(snapshotScript)
+          assert.ok(match, 'Unable to parse chapter 08 file list')
+          const files = [...match[1].matchAll(/'([^']+)'/g)].map(m => m[1])
+          assert.equal(files.length, 43, 'Expected 43 chapter 08 snapshot files')
+          for (const file of files) {
+            assert.deepEqual(
+              readFileSync(join('docs/code/chapter-08', `${file}.txt`)),
+              readFileSync(join('source', file)),
+              `Chapter 08 snapshot mismatch: ${file}`,
+            )
+          }
+          JSON.parse(readFileSync('docs/code/chapter-08/08-eval-report.json', 'utf8'))
+
+          const pages = [
+            'index.html',
+            '01-computer-status.html',
+            '02-file-search.html',
+            '03-file-excerpt.html',
+            '04-trace-eval.html',
+            '05-context-memory.html',
+            '06-protocol-streaming.html',
+            '07-mcp-and-ops.html',
+            '08-retrieval-packaging.html',
+          ]
+          for (const page of pages) {
+            const full = resolve('docs', page)
+            assert.ok(existsSync(full), `Missing docs/${page}`)
+            const html = readFileSync(full, 'utf8')
+            for (const m of html.matchAll(/\b(?:href|src)="([^"#?]+)(?:[?#][^"]*)?"/g)) {
+              const ref = m[1]
+              if (/^(?:https?:|mailto:|data:)/i.test(ref)) continue
+              const target = resolve(dirname(full), ref)
+              assert.ok(existsSync(target), `Broken local reference in docs/${page}: ${ref}`)
+            }
+          }
+          console.log('PASS: 43 chapter 08 snapshots, 08-eval-report.json, and 9 docs HTML local references verified.')
+          '@ | node --input-type=module -

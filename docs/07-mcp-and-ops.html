@@ -4,7 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="给 AI 电脑助手接入零依赖 JSON-RPC 2.0 over stdio 的外部 MCP 客户端、命名空间隔离与准入校验、三次原生审批与跨轮会话脱敏、6 项发布前只读体检 preflight-check.mjs 以及 18 场景确定性离线 Eval。">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="第七章：MCP 外部工具与交付运维 · 从零开发 AI 电脑助手">
+  <meta property="og:description" content="零依赖 JSON-RPC 2.0 over stdio MCP 客户端、命名空间隔离、最小环境变量、三次原生审批与 6 项发布体检。">
+  <meta property="og:url" content="https://liukun2634.github.io/ai-computer-assistant/07-mcp-and-ops.html">
+  <meta property="og:image" content="https://liukun2634.github.io/ai-computer-assistant/assets/07-mcp-ops.png">
+  <meta name="twitter:card" content="summary_large_image">
   <title>第七章：MCP 外部工具与交付运维 · 从零开发 AI 电脑助手</title>
+  <link rel="icon" href="assets/icons/monitor.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
   <script src="assets/site.js" defer></script>
 </head>
@@ -56,8 +63,7 @@
           <p>Model Context Protocol（MCP）给出的解法是把“工具提供方”解耦成独立进程，用标准 JSON-RPC 2.0 协议动态发现与调用工具。但一旦把外部进程接进自己的 Agent，信任边界就变了：内置工具的代码、参数校验和权限范围全在我们手里，而外部 MCP 服务由另一个进程运行——它可能暴露几十个冗余工具、声明一个与内置工具同名的 <code>get_system_status</code>、在工具描述或返回值里夹带诱导指令、把父进程环境里的 <code>ASSISTANT_API_KEY</code> 顺手读走，甚至往标准输出打印一行 <code>console.log</code> 调试信息把协议流搅乱。</p>
           <p>这一章同时收拢两件事：第一，以<strong>零新增 npm 依赖</strong>实现一套严格的 JSON-RPC 2.0 over stdio 客户端（<code>src/mcp-client.ts</code>）与默认关闭的内置只读演示 Server（<code>scripts/mcp-demo-server.mjs</code>），用命名空间隔离、准入校验、最小环境变量白名单、三次原生审批、脱敏 Trace 与跨轮会话隔离把外部工具真正“关进笼子”；第二，补上交付前必须面对的运维自检（<code>scripts/preflight-check.mjs</code>），把版本基线、精确锁定稳定依赖、构建产物、配置模板留空、第三方许可证留存与环境变量语法放进 6 项只读体检。</p>
           <p>本章起点为第六章冻结基线（<code>e508eb6</code>）：前六章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>、<code>a5a7bb4</code>、<code>e508eb6</code>）的历史代码快照、报告与截图全部只读冻结，不被本轮覆盖。</p>
-          <p class="reading-note">本章快照、18 场景 Eval 报告与截图现已冻结于基线提交 <code>730e56b</code>，由 <code>node source/scripts/snapshot-chapter-07.mjs --check</code> 只读校验。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章：按需正文检索与桌面分发打包</a>。</p>
-          <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 68 项 Node 单元测试、29 项 Electron 桌面检查、6 项交付体检与 18 场景离线 Eval 均基于本机 HTTP 模拟服务、内置只读演示 MCP 子进程、可控时钟与临时合成目录，不包含外部真实模型或第三方线上 MCP 服务实测。</p>
+          <p class="reading-note">阅读提示：文中开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本章代码快照、68 项单元测试、29 项桌面检查、6 项交付体检、18 场景离线 Eval 报告与截图冻结在基线 <code>730e56b</code>（均基于本机模拟服务、内置只读演示 MCP 子进程与合成目录，未调用外部真实模型或第三方线上 MCP，由 <code>snapshot-chapter-07.mjs --check</code> 只读核对）；当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章收官版</a>。</p>
         </div>
 
         <section id="why">
@@ -526,6 +532,7 @@ ASSISTANT_MCP_DEMO=false</code></pre>
           <p>在仓库根目录依次执行下列命令，可完整复现本章的类型检查、68 项 Node 单元测试、29 项 Electron 桌面检查、6 项发布前体检、18 场景离线 Eval、七章快照与回放校验以及 8 页静态站点校验（需要 Node.js 22.18 或以上）：</p>
           <pre><code class="language-powershell">npm --prefix source ci
 npm --prefix source run typecheck
+npm --prefix source run build
 npm --prefix source test
 npm --prefix source run test:desktop
 npm --prefix source run check:preflight
@@ -570,7 +577,7 @@ npm --prefix source start</code></pre>
             <li><a href="code/chapter-07/src/mcp-client.ts.txt">src/mcp-client.ts 完整源码快照</a>：对照阅读零依赖 JSON-RPC 2.0 over stdio 生命周期、命名空间隔离、准入校验与 3,200 字符合法 JSON 预览截断实现。</li>
             <li><a href="code/chapter-07/scripts/preflight-check.mjs.txt">scripts/preflight-check.mjs 完整源码快照</a>：对照阅读 6 项交付前只读基线体检实现。</li>
           </ul>
-          <p><a href="06-protocol-streaming.html">回到第六章</a> · <a href="08-retrieval-packaging.html">继续阅读第八章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+          <p>本章源码快照、Eval 报告与截图已冻结在基线 <code>730e56b</code>，由 <code>node source/scripts/snapshot-chapter-07.mjs --check</code> 只读核对。<a href="06-protocol-streaming.html">回到第六章</a> · <a href="08-retrieval-packaging.html">继续阅读第八章</a> · <a href="index.html">返回综述</a> · <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 源码与 Star</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>

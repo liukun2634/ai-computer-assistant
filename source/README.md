@@ -24,6 +24,7 @@ npm start
 
 ```powershell
 npm run typecheck
+npm run build
 npm test
 npm run check:system
 npm run test:desktop
@@ -45,7 +46,7 @@ node tests/site.mjs
 
 </details>
 
-> 说明：Electron 首次安装可能需要下载平台运行组件。`dist/` 为构建产物；`release/ai-computer-assistant-0.1.0-bundle/` 是 `npm run package:bundle` 生成的未签名可复现分发目录结构（含精简 `package.json`、`THIRD_PARTY_NOTICES.txt` 与 `SHA256SUMS.txt`），并非代码签名的 Windows `.exe` 安装器。
+> 说明：Electron 首次安装可能需要下载平台运行组件。`dist/` 为构建产物；`release/ai-computer-assistant-0.1.0-bundle/` 是 `npm run package:bundle` 生成的未签名可复现分发目录结构（含精简 `package.json`、`THIRD_PARTY_NOTICES.txt` 与 `SHA256SUMS.txt`），并非代码签名的 Windows `.exe` 安装器。`snapshot-chapter-08.mjs --check` 会逐字节比对 100% 缩放基线截图，高分屏（如 125%/150% DPI）下 `test:desktop` 截图像素字节数随缩放比变化属预期现象。
 
 ## 模型与功能配置
 
@@ -127,4 +128,4 @@ node tests/site.mjs
 
 当前源码对应第八章；前七章（`472736a`、`511b72d`、`a7381b8`、`a6727d1`、`a5a7bb4`、`e508eb6`、`730e56b`）源码快照、报告与截图均已冻结并只读核对。`scripts/replay-chapter.ts` 从第一章历史文本快照在内存编译，`scripts/snapshot-chapter-02.mjs` 至 `scripts/snapshot-chapter-07.mjs` 只读校验各自冻结哈希。修改第八章源码并重跑桌面检查后，可执行 `node scripts/snapshot-chapter-08.mjs` 更新第八章 43 份快照和合成截图，再用 `--check` 核对；不会覆盖前七章。
 
-依赖通过 npm 安装，未复制第三方产品代码或界面素材。Electron、OpenAI SDK、Lucide 等核心依赖的许可证文件已纳入 `check:preflight` 与 `THIRD_PARTY_NOTICES.txt` 自动归集；制作正式签名安装包时仍应完成代码签名并随包保留全部直接与传递依赖许可证及分发义务；本篇分镜图为独立绘制。
+依赖通过 npm 安装，未复制第三方产品代码或界面素材。Electron、OpenAI SDK、Lucide 等核心依赖的许可证文件已纳入 `check:preflight` 与 `THIRD_PARTY_NOTICES.txt` 自动归集；制作正式签名安装包时仍应完成代码签名并随包保留全部直接与传递依赖许可证及分发义务。

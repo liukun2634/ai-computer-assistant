@@ -4,7 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="给 AI 电脑助手增加授权目录内的文件名查找：从需求追问到一次授权、两次发送确认、有界枚举、代码解析和合成文件实验。">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="第二章：找文件，先把权限说清楚 · 从零开发 AI 电脑助手">
+  <meta property="og:description" content="引入静态工具目录、单次 5 分钟目录授权、本地无模型查找与两次默认取消的原生确认。">
+  <meta property="og:url" content="https://liukun2634.github.io/ai-computer-assistant/02-file-search.html">
+  <meta property="og:image" content="https://liukun2634.github.io/ai-computer-assistant/assets/02-file-search.png">
+  <meta name="twitter:card" content="summary_large_image">
   <title>第二章：找文件，先把权限说清楚 · 从零开发 AI 电脑助手</title>
+  <link rel="icon" href="assets/icons/monitor.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
   <script src="assets/site.js" defer></script>
 </head>
@@ -48,8 +55,7 @@
           <p>“内存能查了，再让它帮我找个文件吧。”听起来只是多一个工具。可文件名可能包含客户、项目和合同信息；一个看似普通的子目录，也可能是通向别处的链接。<strong>只读，不等于没有数据边界。</strong></p>
           <p>这一章的目标很具体：在用户刚刚选择的目录里，按文件名片段查找，展示有限的相对路径。不读正文，不全盘搜索，不让模型指定目录。知道文件名时直接本地查找；需要模型组织查询与回答时，才进入 AI 文件任务。</p>
           <p>起点是一个 TypeScript + Electron 小应用：沙箱窗口经预加载桥接调用主进程，主进程运行工具并访问模型。即使没有读过第一章，也只需先记住这条分工。最终代码在本文的局部快照中可直接对照；第一章原始 Agent 仍可独立回放。</p>
-          <p class="reading-note">下列三组开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。文中的“测试通过”仅指实际运行的合成文件、模拟模型及系统采集检查，不代表外部真实模型已经验证。</p>
-          <p class="reading-note">本章讲解、<code>docs/code/chapter-02/</code> 代码快照与 <code>02-file-search.png</code> 截图冻结在基线提交 <code>511b72d</code>；以下 17 项测试、16 项桌面检查是该阶段记录。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>，<code>snapshot-chapter-02.mjs</code> 改为只读核对本章冻结哈希，不覆写历史证据。</p>
+          <p class="reading-note">阅读提示：文中开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本章代码快照、17 项单元测试、16 项桌面检查与截图冻结在基线 <code>511b72d</code>（均基于合成目录与本机模拟模型，未调用外部真实 API，由 <code>snapshot-chapter-02.mjs --check</code> 只读核对）；当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章收官版</a>。</p>
         </div>
 
         <section id="scope">
@@ -243,6 +249,7 @@ const originalSource = readFileSync(agentFile, 'utf8')</code></pre>
           <p>需要 Node.js 22.18 或以上和本项目锁定的依赖。获取仓库后，在根目录运行；当前仍是开发项目，没有正式安装包：</p>
           <pre><code class="language-powershell">npm --prefix source ci
 npm --prefix source run typecheck
+npm --prefix source run build
 npm --prefix source test
 npm --prefix source run test:desktop
 node source/scripts/replay-chapter.ts
@@ -250,8 +257,8 @@ node source/scripts/snapshot-chapter-02.mjs --check
 node source/tests/site.mjs
 npm --prefix source start</code></pre>
           <p>先建立一个只含练习文件的目录，在窗口点“选择目录”，输入文件名片段，点“本地查找”。这一条路径不需要模型配置，不发模型请求。授权使用一次就结束，再次查找要重新选择。右侧展示相对路径、扫描数量，以及完整或不完整的原因。</p>
-          <p>要试 AI 文件任务，再重新选择练习目录，勾选“AI 文件任务”，在任务框输入需求。需要按源码说明配置 <code>ASSISTANT_MODEL</code>、<code>ASSISTANT_BASE_URL</code>、<code>ASSISTANT_API_KEY</code>，修改后重启。服务必须支持 Chat Completions 工具调用；开发助手的订阅不等于应用 API 额度，网络服务可能收费。真正发送前仔细检查两个原生确认框。</p>
-          <p>不勾选 AI 文件任务时，普通状态对话与“状态采集”保持原行为。应用不读取文件正文、不清理、不打开匹配文件，也不修改项目。取消能阻止后续步骤，不能收回此前已同意并发送的数据。真实模型的选词、解释质量、延迟及服务数据政策仍需单独验证。</p>
+          <p>要试 AI 文件任务，再重新选择练习目录，勾选“AI 文件任务”，在任务框输入需求。需要按源码说明配置 <code>ASSISTANT_MODEL</code>、<code>ASSISTANT_BASE_URL</code>、<code>ASSISTANT_API_KEY</code>，修改后重启。本章基线对接 Chat Completions 工具调用（当前 <code>source/</code> 已在<a href="06-protocol-streaming.html">第六章</a>扩展支持 <code>responses</code>）；开发助手的订阅不等于应用 API 额度，网络服务可能收费。真正发送前仔细检查两个原生确认框。</p>
+          <p>不勾选 AI 文件任务时，普通状态对话与“状态采集”保持原行为。本章基线不读取文件正文（受控摘录与按需正文检索分别在<a href="03-file-excerpt.html">第三章</a>、<a href="08-retrieval-packaging.html">第八章</a>引入）；全系列均不清理、不打开匹配文件，也不修改项目。取消能阻止后续步骤，不能收回此前已同意并发送的数据。真实模型的选词、解释质量、延迟及服务数据政策仍需单独验证。</p>
           <p>下面是此次自动化测试真正运行出的界面，不是设计稿。测试先走本地查找，再重新授权并走 AI 文件查找，所以可以同时看见两条路径的回复。找到两个名称并不能证明任意目录搜索都完整；本次的“完整”只对应这个很小的合成 fixture。</p>
           <figure id="final-interface">
             <a href="assets/02-file-search.png"><img src="assets/02-file-search.png" width="1629" height="1146" alt="第二章 Electron 测试截图：本地与模拟模型查找合成 report 文件，右侧展示两条相对路径及授权已结束状态" loading="lazy"></a>
@@ -261,7 +268,7 @@ npm --prefix source start</code></pre>
         <footer>
           <h3>继续查阅</h3>
           <ul><li><a href="https://www.electronjs.org/docs/latest/api/dialog">Electron dialog</a>：原生选择与消息框；<a href="https://www.electronjs.org/docs/latest/tutorial/security">Electron 安全建议</a>：进程隔离与来源检查。</li><li><a href="https://nodejs.org/api/fs.html">Node.js 文件系统 API</a>：opendir、lstat、realpath 与异步边界；<a href="https://learn.microsoft.com/dotnet/api/system.io.file.getattributes">.NET File.GetAttributes</a>：Windows 元数据检查依据。</li></ul>
-          <p><a href="01-computer-status.html">回到第一章</a> · <a href="03-file-excerpt.html">阅读第三章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+          <p>本章源码快照与截图已冻结在基线 <code>511b72d</code>，由 <code>node source/scripts/snapshot-chapter-02.mjs --check</code> 只读核对。<a href="01-computer-status.html">回到第一章</a> · <a href="03-file-excerpt.html">继续阅读第三章</a> · <a href="index.html">返回综述</a> · <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 源码与 Star</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>

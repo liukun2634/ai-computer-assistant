@@ -4,7 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="给 AI 电脑助手建立主进程内存 SessionStore、工具调用配对校验与原子组裁剪、跨轮文件隐私隔离、历史状态时间戳标注、发送前原生确认与 12 场景确定性离线 Eval。">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="第五章：多轮上下文与记忆管理 · 从零开发 AI 电脑助手">
+  <meta property="og:description" content="主进程有界内存 SessionStore、工具配对校验与协议级原子组裁剪、跨轮文件脱敏与时间戳标注。">
+  <meta property="og:url" content="https://liukun2634.github.io/ai-computer-assistant/05-context-memory.html">
+  <meta property="og:image" content="https://liukun2634.github.io/ai-computer-assistant/assets/05-context-memory.png">
+  <meta name="twitter:card" content="summary_large_image">
   <title>第五章：多轮上下文与记忆管理 · 从零开发 AI 电脑助手</title>
+  <link rel="icon" href="assets/icons/monitor.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
   <script src="assets/site.js" defer></script>
 </head>
@@ -56,8 +63,7 @@
           <p>原因并不神秘：前几章为了守住任务隔离，每一次调用 <code>runAgent</code> 都从干净的 <code>['system', 'user']</code> 重新开始。可如果为了“连贯”而简单把所有历史消息一股脑塞进数组、超长了再随手 <code>slice(-N)</code>，很快就会捅出三个更麻烦的工程坑：<strong>协议层把 <code>assistant(tool_calls)</code> 和 <code>tool</code> 切散导致接口报错、安全层把上一次一次性授权的文件名与正文顺带泄给后续普通对话、语义层把十分钟前的旧内存指标当成当下实时状态。</strong></p>
           <p>这一章围绕这三件事展开：在主进程建立仅驻留内存的有界 <code>SessionStore</code>；实现工具配对校验与协议级原子组裁剪（<code>validateToolPairing</code> / <code>pruneProtocolMessages</code>）；用 <code>fileTaskRedacted</code> 与带时间戳的 <code>[历史采样 @ ...]</code> 守住跨轮隐私与时效边界；在真正附带历史外发前用原生弹窗把范围讲清楚，并把上下文计数脱敏写进 <code>TaskTrace</code> 与 12 场景离线 Eval。</p>
           <p>本章起点为第四章冻结基线（<code>a6727d1</code>）：前三章的工具权限与第四章的脱敏观测约束全部保持不变；前四章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>）的历史代码快照、报告与截图均独立只读校验，不被覆盖。</p>
-          <p class="reading-note">本章快照、<code>05-eval-report.json</code> 与 <code>05-context-memory.png</code> 冻结在基线提交 <code>a5a7bb4</code>（由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 只读核对）。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>。</p>
-          <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 46 项单元测试、24 项 Electron 桌面检查与 12 场景离线 Eval 均基于可控时钟、临时合成目录与本机模拟模型，不包含外部真实模型或付费 API 实测。</p>
+          <p class="reading-note">阅读提示：文中开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本章代码快照、46 项单元测试、24 项桌面检查、12 场景离线 Eval 报告与截图冻结在基线 <code>a5a7bb4</code>（均基于可控时钟、合成目录与本机模拟模型，未调用外部真实 API，由 <code>snapshot-chapter-05.mjs --check</code> 只读核对）；当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章收官版</a>。</p>
         </div>
 
         <section id="why">
@@ -470,6 +476,7 @@ function formatTurnMessages(turn: SessionTurn): Message[] {
           <p>在仓库根目录依次执行下列命令，可完整复现本章的类型检查、46 项单元测试、24 项 Electron 桌面检查、12 场景离线 Eval、五章快照与回放校验以及 6 页静态站点校验（需要 Node.js 22.18 或以上）：</p>
           <pre><code class="language-powershell">npm --prefix source ci
 npm --prefix source run typecheck
+npm --prefix source run build
 npm --prefix source test
 npm --prefix source run test:desktop
 node source/scripts/eval-agent.ts
@@ -494,7 +501,7 @@ npm --prefix source start</code></pre>
             <li><a href="code/chapter-05/05-eval-report.json">本章离线 Eval 完整 JSON 报告</a>：查看 12 个场景、朴素切片 vs 原子裁剪对比实验与脱敏审计结果。</li>
             <li><a href="code/chapter-05/src/session.ts.txt">src/session.ts 完整源码快照</a>：对照阅读工具配对校验、原子分组裁剪与跨轮隐私脱敏实现。</li>
           </ul>
-          <p>本章源码快照、Eval 报告与截图已冻结在基线 <code>a5a7bb4</code>，由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 只读核对。<a href="04-trace-eval.html">回到第四章</a> · <a href="06-protocol-streaming.html">继续阅读第六章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+          <p>本章源码快照、Eval 报告与截图已冻结在基线 <code>a5a7bb4</code>，由 <code>node source/scripts/snapshot-chapter-05.mjs --check</code> 只读核对。<a href="04-trace-eval.html">回到第四章</a> · <a href="06-protocol-streaming.html">继续阅读第六章</a> · <a href="index.html">返回综述</a> · <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 源码与 Star</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>

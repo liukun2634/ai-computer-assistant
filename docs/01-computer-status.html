@@ -4,7 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="跟着一段可复现的 AI 开发对话，从需求、选型到代码追问与实验，做出查询内存的电脑助手，理解工具执行、结果回传和循环预算。">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="第一章：先让助手查一次内存 · 从零开发 AI 电脑助手">
+  <meta property="og:description" content="不套黑盒框架，从一次真实内存查询出发，亲手写通 Tool Calling、结果回传与有界 Agent 循环。">
+  <meta property="og:url" content="https://liukun2634.github.io/ai-computer-assistant/01-computer-status.html">
+  <meta property="og:image" content="https://liukun2634.github.io/ai-computer-assistant/assets/01-desktop.png">
+  <meta name="twitter:card" content="summary_large_image">
   <title>第一章：先让助手查一次内存 · 从零开发 AI 电脑助手</title>
+  <link rel="icon" href="assets/icons/monitor.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
   <script src="assets/site.js" defer></script>
 </head>
@@ -59,20 +66,24 @@
           <p>这套内容，每个人都可以跟着动手。你不需要先学完一整套 Agent 课程，也不必先认识文中所有术语。我们从需求开始，让 AI 帮忙比较方案、搭项目、写代码，再一步步把程序跑起来。遇到环境报错，也可以把去掉敏感信息后的报错交给它，一起解决。</p>
           <p>当然，我不只想得到一份“能运行，但看不懂”的代码。写到关键地方，我们也停下来问问：它为什么这样做？模型又是怎么知道我电脑的内存的？<strong>我也是跟着学习的人，不是站在终点给大家报答案。</strong></p>
           <p>所以这一章不只展示“我给了一段提示词，AI 就把软件写好了”。我们把中间几步也留下来：它给了什么建议，我哪里没听懂，下一句为什么这样问，最后又检查了哪段代码。只想先实现功能，可以先照着对话推进；遇到代码讲解不懂，也可以跳过后再回来。</p>
-          <p class="reading-note">下面的开发对话是基于本项目代码重建的模拟推演，不是某次会话的逐字记录。对话负责展示怎样提问和迭代；代码、实验结果与最终界面会分别交代依据。</p>
-          <p class="reading-note">本章讲解、代码快照与实验记录冻结在已发布的 <code>472736a</code> 阶段；以下 12 项测试、9 项桌面检查是该阶段记录。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>，运行它会看到完整能力；本章原始 Agent 仍由文末命令从冻结快照独立回放，截图与代码讲解不随当前源码改写。</p>
+          <p class="reading-note">阅读提示：文中开发对话是基于本项目实现重建的模拟推演，不是逐字会话记录。本章代码快照、12 项单元测试、9 项桌面检查与截图冻结在基线 <code>472736a</code>（均使用模拟模型，未调用外部真实 API，可由文末 <code>replay-chapter.ts</code> 独立回放）；当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章收官版</a>。</p>
         </div>
 
         <section id="start">
           <h2>一、把一个大愿望，问成一个小目标</h2>
           <p>先别急着复制一大段“资深架构师”提示词。如果是我，第一句很可能就这么朴素：“我想做个 AI 电脑助手，帮我管理电脑。怎么开始？”</p>
           <p>这句话可以打开话题，却还不能直接交付开发。因为“管理”可能是查看状态，也可能是删除文件。AI 如果热心地把两件事都做了，我们反而得先踩刹车。</p>
-          <figure data-dialogue="scope">
-            <img src="assets/01-dialogue-scope.png" width="960" height="1080" alt="模拟对话：我想开发电脑助手，AI 询问第一步具体做什么，我将目标收敛为只查询真实内存、不清理电脑" fetchpriority="high">
-            <figcaption>关键对话一：不急着扩充功能，先把“帮我管理电脑”缩成一个能核对的小目标。</figcaption>
-          </figure>
           <blockquote><p><strong>AI：</strong>你最想先完成哪件事？查看资源、查找文件，还是执行清理？你希望它自动操作，还是先给建议？</p><p><strong>我：</strong>先别动文件，也别替我关应用。第一步只查总内存和空闲内存，数字必须来自这台电脑。我还想知道，你写的程序到底是怎么拿到数字的。</p></blockquote>
-          <p>这一句补充做了三件事：把任务缩小，划出不能做的事，再给出判断答案对错的依据。接下来我会把它收成一个可以保留的需求，而不是让对话越聊越散：</p>
+          <p>这一句补充做了三件事：把任务缩小，划出不能做的事，再给出判断答案对错的依据：</p>
+          <div class="table-scroll"><table>
+            <thead><tr><th>收敛维度</th><th>模糊愿望（易失控）</th><th>第一章工程边界（可核对）</th></tr></thead>
+            <tbody>
+              <tr><td>功能范围</td><td>“帮我管理整台电脑”</td><td>只完成一次总内存与空闲内存查询，不自行扩充无关工具。</td></tr>
+              <tr><td>权限与副作用</td><td>默认允许清理缓存、删文件或关进程</td><td>严格只读：不删除文件、不清理缓存、不关闭任何应用。</td></tr>
+              <tr><td>事实依据</td><td>只看模型回答的语气像不像</td><td>窗口并列展示本机原始采样指标，可直接核对模型表述与字节换算。</td></tr>
+            </tbody>
+          </table></div>
+          <p>接下来我会把它收成一个可以保留的需求，而不是让对话越聊越散：</p>
           <div class="prompt"><p class="prompt-label">这一轮留下的需求</p><pre><code>先做一个有界面的 AI 电脑助手，只完成一次内存查询。
 用户用自然语言提问，程序读取真实的总内存和空闲内存，再由模型组织回答。
 界面保留原始指标，便于核对。不删除文件、不清理、不关闭应用。
@@ -319,11 +330,16 @@ if (memoryTotalBytes &lt;= 0 || memoryFreeBytes &lt; 0 || memoryFreeBytes > memo
             <li>模型组织回答；窗口同时展示回答和实际指标，方便核对。</li>
           </ol>
           <p>先抓住一个分工：<strong>模型提出要用什么工具，程序决定这个请求能不能执行，并真正执行。</strong>模型不是隔着网络直接伸进电脑读取内存。</p>
-          <figure data-dialogue="handoff">
-            <img src="assets/01-dialogue-handoff.png" width="960" height="1080" loading="lazy" alt="模拟追问：工具已经读取数据，为何模型还要再请求一次？AI 解释数据仍在程序中，我要求检查第二次请求并删除回传做实验">
-            <figcaption>关键对话二：从“已经执行工具”追问到“模型收到的下一条消息是什么”。这个问题能定位到真正不可缺少的一行代码。</figcaption>
-          </figure>
           <blockquote><p><strong>我：</strong>采集函数已经返回，为什么还要再请求一次模型？它不是知道自己刚才调用了工具吗？</p><p><strong>AI：</strong>第一次请求时它只提出了调用。工具是在本机程序里执行的，返回值还在本机变量里。下一次请求把结果带进去，它才能依据结果组织回答。</p><p><strong>我：</strong>别只给我解释。请把两次请求的消息都摊开，指出数据在哪一行进去。再反过来试试：删掉这一行，会发生什么？</p></blockquote>
+          <p>先把一次工具查询里“本机持有什么”和“模型看见什么”拆成三步对照：</p>
+          <div class="table-scroll"><table>
+            <thead><tr><th>阶段</th><th>本机程序持有的数据</th><th>模型此时可见的上下文</th><th>常见认知误区</th></tr></thead>
+            <tbody>
+              <tr><td>第 1 次请求模型</td><td>用户问题、系统指令、<code>get_system_status</code> 声明</td><td>问题文本与工具说明（尚无任何内存数据）</td><td>误以为“把工具传给模型”等于模型能自己读取本机内存。</td></tr>
+              <tr><td>本机执行采集</td><td><code>collectSystemStatus</code> 返回的字节数与采样时间</td><td>仍停留在上一轮，看不到本机进程变量里的返回值</td><td>误以为函数执行完、界面刷新了，模型就自动知道了结果。</td></tr>
+              <tr><td>第 2 次请求模型</td><td>追加了 <code>assistant(tool_calls)</code> 与匹配的 <code>tool</code> 消息</td><td>先前的调用请求 + 序列化后的真实内存指标</td><td>漏掉追加 <code>role: 'tool'</code> 消息，或写错对应的 <code>tool_call_id</code>。</td></tr>
+            </tbody>
+          </table></div>
           <h3>重点代码三：工具执行与消息历史的一致性</h3>
           <p>读到数字，还不算模型知道了数字。<code>runAgent</code> 在执行工具前后，分别保留调用消息和工具结果：</p>
           <pre><code class="language-typescript" data-source="src/agent.ts">validateToolCall(call.function.name, call.function.arguments)
@@ -383,11 +399,16 @@ tool_call_id：call-memory-1
         <section id="verify">
           <h2>七、再追问一步：它会不会一直查下去？</h2>
           <p>回传接上以后，事情又多了一面：模型看到结果，可以回答，也可能继续请求工具。如果它不停地说“我再查一下”，我们是不是也跟着一直查？</p>
-          <figure data-dialogue="budget">
-            <img src="assets/01-dialogue-budget.png" width="960" height="1080" loading="lazy" alt="模拟追问：只在提示词中限制两次够不够？AI 提出程序计数，我要求模拟模型一直请求工具并验证第三轮停止">
-            <figcaption>关键对话三：不满足于“我会限制次数”，而是给出一个故意不配合的模拟模型，检查限制究竟由谁执行。</figcaption>
-          </figure>
           <blockquote><p><strong>我：</strong>在提示词里写“最多查两次”，是不是就够了？</p><p><strong>AI：</strong>这能引导模型，但不是程序保证。需要在控制循环里计数，达到预算时拒绝继续执行工具。</p><p><strong>我：</strong>那请别再给一般性建议。让模拟模型每次都请求查询，记录模型请求次数和工具执行次数。我要知道它在哪一步被拦住。</p></blockquote>
+          <p>把提示词软约束与程序运行时硬守卫放在一起对比，边界就很清楚了：</p>
+          <div class="table-scroll"><table>
+            <thead><tr><th>失控风险</th><th>仅靠提示词（软约束）</th><th>程序运行时守卫（硬约束）</th></tr></thead>
+            <tbody>
+              <tr><td>反复请求工具停不下来</td><td>写“最多查询两次”，模型仍可能继续输出调用请求</td><td><code>agent.ts</code> 限制最多 3 轮模型请求、最多执行 2 次工具，第 3 轮执行前直接拒绝。</td></tr>
+              <tr><td>单轮并发或请求未知工具</td><td>写“每次只调用一个已开放工具”</td><td><code>parallel_tool_calls: false</code> 配合本机校验单次数量、工具名白名单与空对象参数。</td></tr>
+              <tr><td>网络卡死或用户中途放弃</td><td>提示词无法中止已发出的网络或采样等待</td><td>单次请求 15 秒超时（零自动重试）+ 整任务 35 秒 <code>AbortSignal</code> 总超时与手动取消。</td></tr>
+            </tbody>
+          </table></div>
           <h3>重点代码四：有界循环、取消与失败语义</h3>
           <p><code>runAgent</code> 在循环处限制模型轮次：</p>
           <pre><code class="language-typescript" data-source="src/agent.ts">for (let round = 1; round &lt;= 3; round++) {</code></pre>
@@ -435,6 +456,7 @@ tool_call_id：call-memory-1
           </table></div>
           <p>对照实现的 <a href="code/package.json.txt">package.json</a> 提供了检查命令，在 <code>source</code> 目录执行：</p>
           <pre><code class="language-powershell">npm run typecheck
+npm run build
 npm test
 npm run check:system
 npm run test:desktop</code></pre>
@@ -450,22 +472,23 @@ npm run test:desktop</code></pre>
 
         <section id="next">
           <h2>八、最后，跑起来看看这次做出了什么</h2>
-          <p>现在再把镜头移回窗口。对照项目可以在 <a href="https://github.com/liukun2634/ai-computer-assistant">GitHub 浏览源码</a>；本章没有独立源码 ZIP 或 EXE 安装包。项目需要 Node.js 22.18 或以上版本，首次安装还需要联网获取依赖和 Electron 运行组件。</p>
+          <p>现在再把镜头移回窗口。对照项目可以在 <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 浏览源码</a>；本章没有独立源码 ZIP 或 EXE 安装包。项目需要 Node.js 22.18 或以上版本，首次安装还需要联网获取依赖和 Electron 运行组件。</p>
           <p>获取仓库后，从项目根目录运行：</p>
           <pre><code class="language-powershell">cd source
 npm ci
 npm run typecheck
+npm run build
 npm test
 npm start</code></pre>
           <p><code>npm start</code> 会先构建再打开窗口。先点“状态采集”，它直接运行工具，不需要模型凭据。如果你自己生成了不同的项目，请让 AI 根据实际文件给命令，不要硬套这里的脚本名。</p>
           <p>再想通过自然语言提问，就参考源码中的 <code>.env.example</code> 建立本地 <code>.env</code>。<code>ASSISTANT_MODEL</code> 是模型 ID，<code>ASSISTANT_BASE_URL</code> 是接口地址，<code>ASSISTANT_API_KEY</code> 是凭据。凭据只在本机填写，不交给聊天窗口；修改配置后重启应用。</p>
-          <p>服务必须支持本实现使用的 Chat Completions 工具调用协议，只支持 Responses API 的模型不能靠改个名字接入。本机无鉴权的兼容服务可以不填密钥；云端服务可能产生费用，并接收你的问题和 CPU、内存等工具指标，先确认这些数据流向。</p>
+          <p>本章基线仅对接 Chat Completions 工具调用协议，只支持 Responses API 的服务不能仅靠改模型名接入（当前仓库 <code>source/</code> 已在<a href="06-protocol-streaming.html">第六章</a>扩展支持 <code>ASSISTANT_API_MODE=responses</code>）。本机无鉴权的兼容服务可以不填密钥；云端服务可能产生费用，并接收你的问题和 CPU、内存等工具指标，先确认这些数据流向。</p>
           <blockquote><p><strong>我最后会这样请 AI 帮忙检查：</strong>“不要先改代码。现在发送内存查询，逐项对照实际调用过程、原始指标与最终回答。如果失败，先说它停在了哪一步：配置、接口响应、工具执行、消息回传，还是窗口显示。没测过的部分不要写成成功。”</p></blockquote>
           <p>这次跟做最想留下的，并不是一句特别神奇的提示词。是把模糊愿望问小，把不懂的词追问到代码，再把“应该正确”变成一次能区分对错的实验。这样下一轮对话才有落脚点。</p>
           <p>第一章先停在这个只读助手。真实模型仍需要你配置并验证，更多系统操作留到后续章节。先把这一条链走清楚，我们下一次再让 AI 增加新工具时，就知道应该问它哪里、看哪段代码了。</p>
           <figure id="final-interface">
-            <a href="assets/01-desktop.png"><img src="assets/01-desktop.png" width="1629" height="1146" alt="最终桌面助手的实际测试窗口：左侧是问题和测试回复，右侧是工具调用过程及 CPU、内存采样" loading="lazy"></a>
-            <figcaption>最后看界面：这是现有应用的自动化测试截图。CPU 与内存来自当次真实采样，回复来自本机模拟模型服务，标有“测试响应”；不是外部真实模型实测。点击可查看大图。</figcaption>
+            <a href="assets/01-desktop.png"><img src="assets/01-desktop.png" width="1629" height="1146" alt="第一章桌面助手的实际测试窗口：左侧是问题和测试回复，右侧是工具调用过程及 CPU、内存采样" loading="lazy"></a>
+            <figcaption>最后看界面：这是第一章基线（<code>472736a</code>）的 Electron 自动化测试截图。CPU 与内存来自当次真实采样，回复来自本机模拟模型服务，标有“测试响应”；不是外部真实模型实测。点击可查看大图。</figcaption>
           </figure>
         </section>
 
@@ -476,7 +499,7 @@ npm start</code></pre>
             <li><a href="https://nodejs.org/api/os.html">Node.js os 模块</a>：总内存、空闲内存及 CPU 计数的官方定义。</li>
             <li><a href="https://github.com/openai/openai-node">OpenAI JavaScript SDK</a>：模型接口通信与工具消息。</li>
           </ul>
-          <p><a href="index.html">返回综述</a> · <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">浏览 GitHub 源码</a> · 本章示例只读，不提供清理、文件修改或进程关闭能力。</p>
+          <p>本章源码快照与实验记录已冻结在基线 <code>472736a</code>，由 <code>node source/scripts/replay-chapter.ts</code> 只读核对。<a href="02-file-search.html">继续阅读第二章</a> · <a href="index.html">返回综述</a> · <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 源码与 Star</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>

@@ -3,8 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="跟着编程 Agent，从查询内存开始开发自己的 AI 电脑助手，在实际代码里理解工具调用与 Agent 优化。">
+  <meta name="description" content="不套黑盒框架，8 章从零开发 TypeScript + Electron 只读 AI 电脑助手：手写工具调用、单次授权与 HITL 审批、脱敏 Trace、21 场景离线 Eval、多轮原子裁剪、双协议安全流式、零依赖 MCP 与可复现分发打包。">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="从零开发 AI 电脑助手 · 8 章完整 Agent 工程实战">
+  <meta property="og:description" content="不套黑盒框架，从一次空闲内存查询演进到权限可控、可观测、21 场景离线可评测的 TypeScript + Electron 桌面助手。">
+  <meta property="og:url" content="https://liukun2634.github.io/ai-computer-assistant/">
+  <meta property="og:image" content="https://liukun2634.github.io/ai-computer-assistant/assets/08-retrieval-packaging.png">
+  <meta name="twitter:card" content="summary_large_image">
   <title>从零开发 AI 电脑助手</title>
+  <link rel="icon" href="assets/icons/monitor.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
   <script src="assets/site.js" defer></script>
 </head>
@@ -36,14 +43,14 @@
     </details>
     <details class="page-toc" open data-responsive-toc>
       <summary>本页内容</summary>
-      <nav aria-label="本页标题目录"><a href="#learning-path">阅读与实践</a><a href="#first-app">桌面助手实测界面</a><a href="#planned">全系列回看与开放探索</a></nav>
+      <nav aria-label="本页标题目录"><a href="#learning-path">阅读与实践</a><a href="#first-app">实测界面与快速试跑</a><a href="#planned">全系列回看与开放探索</a></nav>
     </details>
     <main class="docs-main article-main overview" id="main-content">
       <div class="home-hero">
         <nav class="breadcrumbs" aria-label="面包屑"><span>文档</span><span aria-hidden="true">/</span><span>综述</span></nav>
         <p class="eyebrow">不套黑盒框架 · 从一个只读工具演进到完整工程闭环</p>
         <h1>从零开发 AI 电脑助手</h1>
-        <p class="lead">从“查询一次空闲内存”出发，沿着真实工程痛点逐章演进——亲手写通工具调用、单次目录授权、多步自纠、脱敏 Trace 与 21 场景离线 Eval、多轮上下文原子裁剪、双协议安全流式、零依赖 MCP 隔离治理，直到按需正文检索与可复现桌面分发打包。</p>
+        <p class="lead">很多 AI Agent 教程停在调包跑 Demo：一旦脱离框架，工具怎么循环、权限怎么收口、流式断连与上下文裁剪怎么不出错，全都成了黑盒。本系列从最简单的“查一次电脑空闲内存”出发，用 8 章带你亲手写出一个权限可控、可观测、可离线评测的 TypeScript + Electron 只读桌面助手。</p>
         <ul class="hero-meta" aria-label="系列特征">
           <li class="hero-pill">8 章主线完结</li>
           <li class="hero-pill">零黑盒 Agent 框架</li>
@@ -108,8 +115,12 @@
       </section>
 
       <section class="home-section" aria-labelledby="first-app">
-        <div class="section-heading"><h2 id="first-app">桌面助手实测界面</h2><span class="status-badge">只读 · 本地可跑</span></div>
-        <p>无需先配置模型 API Key，克隆后就能把桌面窗口跑起来体验本地只读能力；配置兼容模型后即可体验完整的工具调用、原生审批与脱敏观测。下面展示的是第八章收官形态（从<a href="01-computer-status.html#final-interface">第一章最小内存查询窗口</a>逐章演进）：</p>
+        <div class="section-heading"><h2 id="first-app">桌面助手实测界面与快速试跑</h2><span class="status-badge">免 API Key · 本地可跑</span></div>
+        <p>准备 <strong>Node.js 22.18+</strong>，无需先配置模型 API Key，3 行命令就能在本地跑起桌面窗口体验“状态采集”与“本地查找”；配置兼容模型后即可体验完整的工具调用、原生审批与脱敏观测：</p>
+        <pre><code class="language-bash">git clone https://github.com/liukun2634/ai-computer-assistant.git
+cd ai-computer-assistant
+npm --prefix source ci &amp;&amp; npm --prefix source start</code></pre>
+        <p>下面展示的是第八章收官形态（从<a href="01-computer-status.html#final-interface">第一章最小内存查询窗口</a>逐章演进）：</p>
         <figure class="app-preview"><a href="assets/08-retrieval-packaging.png"><img src="assets/08-retrieval-packaging.png" width="1084" height="761" alt="第八章电脑助手实际测试窗口：左侧展示按正文关键词检索并精读配置引文的会话，右侧展示文件查找、正文关键字检索与纯文本内容摘录" loading="lazy"></a><figcaption>第八章 Electron 自动化测试实测截图（使用本机模拟模型与临时合成目录，不含本机绝对路径或用户隐私）。外部真实模型需自行配置验证；各章演进截图见对应章节文末。</figcaption></figure>
       </section>
 
@@ -120,7 +131,7 @@
           <p>每章都保留了独立冻结基线与验证边界，你可以按顺序动手，也可以按需跳读。如果想在此基线上继续探索——例如接入外部真实模型、连接第三方 MCP 服务、扩展跨平台代码签名与安装器，或审慎评估带写入副作用的审批与回滚——建议沿用现有约束逐步演进；当前仓库仍严格保持只读定位，不夸大为具备文件修改、清理或已签名安装器能力。</p>
         </div>
       </section>
-      <footer class="site-footer"><span>每章可以独立阅读，也可以沿着同一个项目继续实践。</span><a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">在 GitHub 查看项目</a></footer>
+      <footer class="site-footer"><span>每章可独立阅读，也可沿同一项目逐章实践 · Apache-2.0 开源许可</span><a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">在 GitHub 查看源码与点亮 Star</a></footer>
     </main>
   </div>
 </body>

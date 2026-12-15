@@ -4,7 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="给 AI 电脑助手抽出协议无关内部消息与工具模型，同时支持 OpenAI Chat Completions 与 Responses API，实现安全流式分片组装、工具轮次前导草稿不上屏缓冲、显式断流与取消失败以及 15 场景确定性离线 Eval。">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="第六章：协议适配与流式响应 · 从零开发 AI 电脑助手">
+  <meta property="og:description" content="协议无关内部模型、Chat Completions 与 Responses API 双向映射、安全流式缓冲与显式断流失败。">
+  <meta property="og:url" content="https://liukun2634.github.io/ai-computer-assistant/06-protocol-streaming.html">
+  <meta property="og:image" content="https://liukun2634.github.io/ai-computer-assistant/assets/06-protocol-streaming.png">
+  <meta name="twitter:card" content="summary_large_image">
   <title>第六章：协议适配与流式响应 · 从零开发 AI 电脑助手</title>
+  <link rel="icon" href="assets/icons/monitor.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
   <script src="assets/site.js" defer></script>
 </head>
@@ -56,8 +63,7 @@
           <p>只要想接入 OpenAI 的 Responses API（或者开启 SSE 流式响应），这条耦合就会立刻变成阻力：Responses API 把系统提示词拆到顶层 <code>instructions</code>，把工具调用与工具结果拆成独立的 <code>function_call</code> 和 <code>function_call_output</code> 条目，连 <code>usage</code> 字段名都从 <code>prompt_tokens</code> / <code>completion_tokens</code> 换成了 <code>input_tokens</code> / <code>output_tokens</code>；而一旦打开 <code>stream: true</code>，工具参数会碎成一连串 SSE 分片，半途断流、用户取消、工具轮次里夹带的前导草稿文字，都会把原本简单的单轮收发搅乱。</p>
           <p>这一章把模型协议真正关进适配层：抽出协议无关的 <code>ConversationMessage</code> 与 <code>ToolDefinition</code>，把 Chat Completions 与 Responses API 的请求映射、响应解析和 SSE 分片组装（<code>ToolCallStreamAssembler</code>）集中放进 <code>src/protocol.ts</code> 和 <code>src/model.ts</code>；同时正面处理流式响应里的安全取舍——为什么工具轮次必须先缓冲再丢弃草稿、为什么 <code>firstChunkMs</code> 记的是上游首块到达耗时而不是零延迟首字渲染，以及如何保证切换任意协议和流式组合时，原有的目录授权、三次原生审批、预算上限与脱敏观测一寸不退。</p>
           <p>本章起点为第五章冻结基线（<code>a5a7bb4</code>）：前五章（<code>472736a</code>、<code>511b72d</code>、<code>a7381b8</code>、<code>a6727d1</code>、<code>a5a7bb4</code>）的历史代码快照、报告与截图全部只读冻结，不被本轮覆盖。</p>
-          <p class="reading-note">本章快照、<code>06-eval-report.json</code> 与 <code>06-protocol-streaming.png</code> 冻结在基线提交 <code>e508eb6</code>（由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 只读核对）。当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章（全系列 8 章主线完结）</a>。</p>
-          <p class="reading-note">文中的开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本文记录的 55 项单元测试、26 项 Electron 桌面检查与 15 场景离线 Eval 均基于本机 HTTP 模拟服务、可控时钟与临时合成目录，不包含外部真实模型或付费 API 实测。</p>
+          <p class="reading-note">阅读提示：文中开发对话是依据本次实现重建的模拟推演，不是第三方会话记录。本章代码快照、55 项单元测试、26 项桌面检查、15 场景离线 Eval 报告与截图冻结在基线 <code>e508eb6</code>（均基于本机 HTTP 模拟服务、可控时钟与合成目录，未调用外部真实 API，由 <code>snapshot-chapter-06.mjs --check</code> 只读核对）；当前 <code>source/</code> 已演进至<a href="08-retrieval-packaging.html">第八章收官版</a>。</p>
         </div>
 
         <section id="why">
@@ -558,6 +564,7 @@ ASSISTANT_STREAM=false</code></pre>
           <p>在仓库根目录依次执行下列命令，可完整复现本章的类型检查、55 项单元测试、26 项 Electron 桌面检查、15 场景离线 Eval、六章快照与回放校验以及 7 页静态站点校验（需要 Node.js 22.18 或以上）：</p>
           <pre><code class="language-powershell">npm --prefix source ci
 npm --prefix source run typecheck
+npm --prefix source run build
 npm --prefix source test
 npm --prefix source run test:desktop
 node source/scripts/eval-agent.ts
@@ -587,7 +594,7 @@ npm --prefix source start</code></pre>
             <li><a href="code/chapter-06/06-eval-report.json">本章离线 Eval 完整 JSON 报告</a>：查看 15 个确定性场景、双协议与安全流式对照实验及 0 泄露脱敏审计结果。</li>
             <li><a href="code/chapter-06/src/protocol.ts.txt">src/protocol.ts 完整源码快照</a>：对照阅读协议无关内部模型、Chat/Responses 双向映射与 <code>ToolCallStreamAssembler</code> 实现。</li>
           </ul>
-          <p>本章源码快照、Eval 报告与截图已冻结在基线 <code>e508eb6</code>，由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 只读核对。<a href="05-context-memory.html">回到第五章</a> · <a href="07-mcp-and-ops.html">继续阅读第七章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+          <p>本章源码快照、Eval 报告与截图已冻结在基线 <code>e508eb6</code>，由 <code>node source/scripts/snapshot-chapter-06.mjs --check</code> 只读核对。<a href="05-context-memory.html">回到第五章</a> · <a href="07-mcp-and-ops.html">继续阅读第七章</a> · <a href="index.html">返回综述</a> · <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">GitHub 源码与 Star</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>

@@ -4,7 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="为 AI 电脑助手补齐受控按需正文关键字检索（search_file_content）、引文闭环与 allowedPaths 权限联动、白名单桌面分发打包与第三方许可证归集（package-bundle.mjs），以及 21 场景确定性离线 Eval。">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="第八章：按需正文检索与桌面分发打包 · 从零开发 AI 电脑助手">
+  <meta property="og:description" content="受控按需正文关键字检索、引文闭环权限联动、许可证归集与白名单可复现桌面分发打包。">
+  <meta property="og:url" content="https://liukun2634.github.io/ai-computer-assistant/08-retrieval-packaging.html">
+  <meta property="og:image" content="https://liukun2634.github.io/ai-computer-assistant/assets/08-retrieval-packaging.png">
+  <meta name="twitter:card" content="summary_large_image">
   <title>第八章：按需正文检索与桌面分发打包 · 从零开发 AI 电脑助手</title>
+  <link rel="icon" href="assets/icons/monitor.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
   <script src="assets/site.js" defer></script>
 </head>
@@ -357,6 +364,7 @@ export const HONEST_BUNDLE_NOTICE =
           <p>第八章没有新增环境变量，沿用 <code>source/.env.example</code> 的配置结构；要体验按需正文检索与引文闭环，只需在界面选择一次练习目录、勾选“AI 文件任务”并在输入框中提出只包含正文关键词的问题即可。在仓库根目录依次执行下列命令，可完整复现类型检查、75 项 Node 单元测试、31 项 Electron 桌面检查、6 项发布前体检、可复现分发包构建与验真、21 场景离线 Eval、八章快照与回放校验以及 9 页静态站点校验（需要 Node.js 22.18 或以上）：</p>
           <pre><code class="language-powershell">npm --prefix source ci
 npm --prefix source run typecheck
+npm --prefix source run build
 npm --prefix source test
 npm --prefix source run test:desktop
 npm --prefix source run check:preflight
@@ -374,7 +382,7 @@ node source/scripts/snapshot-chapter-07.mjs --check
 node source/scripts/snapshot-chapter-08.mjs --check
 node source/tests/site.mjs
 npm --prefix source start</code></pre>
-          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 实际捕获的 Electron 窗口截图（使用本机 HTTP 模拟模型与临时合成授权目录）：</p>
+          <p>下图来自本次 <code>npm --prefix source run test:desktop</code> 实际捕获的 Electron 窗口截图（使用本机 HTTP 模拟模型与临时合成授权目录；注：<code>snapshot-chapter-08.mjs --check</code> 同时按 100% 缩放基线逐字节比对本图，若在 125%/150% 等高分屏缩放环境下重跑桌面检查，PNG 字节数随系统 DPI 变化属正常现象）：</p>
           <ul>
             <li><strong>左侧会话区</strong>：展示了提问“不记得文件名，请检索 request_timeout_ms 配置并精读所在行”与基于 <code>search_file_content</code> + <code>read_file_excerpt</code> 返回的答复（<code>&lt;script&gt;alert(1)&lt;/script&gt;</code> 转义探针按纯文本保留）；底部勾选了“AI 文件任务”，“外部 MCP 工具”保持默认禁用。</li>
             <li><strong>右侧面板</strong>：自上而下清晰呈现三个联动区块——“文件查找”提示本次使用正文检索且授权已结束；<strong>“正文关键字检索”</strong>显示 <code>1 条命中（扫描 4 个文件 · 完整 · 跳过 1 个）</code> 与命中行 <code>"config/service.ini":2</code>；<strong>“文件内容摘录”</strong>以纯文本完整展示该文件第 1–5 行（103 字节，含转义探针）。底端露出“外部 MCP 结果”标题，下方的“电脑状态”与“任务过程”脱敏跨度及面板重置已由 <code>tests/desktop.mjs</code> 断言校验。</li>
@@ -393,7 +401,7 @@ npm --prefix source start</code></pre>
             <li><a href="code/chapter-08/src/content-search.ts.txt">src/content-search.ts 完整源码快照</a>：对照阅读 <code>CONTENT_SEARCH_LIMITS</code>、<code>dev</code>/<code>ino</code> 防替换、严格 UTF-8 跳过与 3,200 字符合法 JSON 预览截断实现。</li>
             <li><a href="code/chapter-08/scripts/package-bundle.mjs.txt">scripts/package-bundle.mjs 完整源码快照</a>：对照阅读发布前体检门禁、白名单组装、<code>THIRD_PARTY_NOTICES.txt</code> 许可证归集与 <code>SHA256SUMS.txt</code> 防篡改校验实现。</li>
           </ul>
-          <p><a href="07-mcp-and-ops.html">回到第七章</a> · <a href="index.html">返回综述</a> · 本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
+          <p>全系列 8 章主线完结，本章 43 份快照与当前 <code>source/</code> 由 <code>node source/scripts/snapshot-chapter-08.mjs --check</code> 同步核对。<a href="07-mcp-and-ops.html">回到第七章</a> · <a href="index.html">返回综述</a> · <a href="https://github.com/liukun2634/ai-computer-assistant" target="_blank" rel="noopener noreferrer">在 GitHub 查看源码与点亮 Star</a> · Apache-2.0 开源许可，本章图片为本项目合成测试截图，图标沿用 Lucide 及其<a href="assets/icons/LICENSE">许可证</a>。</p>
         </footer>
       </article>
     </main>
